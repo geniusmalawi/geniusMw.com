@@ -14,18 +14,23 @@ let activeCategory = 'live-tv';
 let playlistQueue = [];
 let currentTrackIndex = 0;
 let isPlayingState = false;
+let footballMatches = [];
+let footballRealtimeChannel = null;
+const DEFAULT_FOOTBALL_STREAM = '';
 
 document.addEventListener('DOMContentLoaded', async () => {
     // Dismiss Splash Screen
     dismissSplashLoader();
 
     // 1. Initialize Active Workspace
-    await loadMediaTier('live-tv');
-
-    // 2. Bind Event Handlers
+    const requestedCategory = new URLSearchParams(window.location.search).get('tab');
+    const initialCategory = ['live-tv', 'live-radio', 'football', 'videos', 'music'].includes(requestedCategory)
+        ? requestedCategory
+        : 'live-tv';
     setupTabSwitching();
     setupContinuousAudioPlayer();
-    
+    setupFootballRealtime();
+    await loadMediaTier(initialCategory);
 });
 
 // ==========================================
@@ -47,6 +52,7 @@ function setupTabSwitching() {
     const tabs = {
         'tab-live-tv': 'live-tv',
         'tab-live-radio': 'live-radio',
+        'tab-football': 'football',
         'tab-videos': 'videos',
         'tab-music': 'music'
     };
@@ -55,8 +61,7 @@ function setupTabSwitching() {
         const btn = document.getElementById(tabId);
         if (!btn) return;
 
-        btn.addEventListener('click', async () => {
-            // Remove active styles from all buttons
+        const activateTab = () => {
             Object.keys(tabs).forEach(id => {
                 const target = document.getElementById(id);
                 if (target) {
@@ -64,11 +69,13 @@ function setupTabSwitching() {
                     target.style.color = 'var(--text-muted)';
                 }
             });
-
-            // Activate current selection styling
-            btn.style.borderColor = 'var(--gold-base)';
             btn.style.color = 'var(--text-primary)';
+        };
 
+        if (tabs[tabId] === activeCategory) activateTab();
+
+        btn.addEventListener('click', async () => {
+            activateTab();
             activeCategory = tabs[tabId];
             await loadMediaTier(activeCategory);
         });
@@ -79,6 +86,7 @@ function setupTabSwitching() {
 // 3. MEDIA VIEWPORT DATA INITIALIZERS
 // ==========================================
 async function loadMediaTier(category) {
+    activeCategory = category;
     const grid = document.getElementById('media-viewport-grid');
     const title = document.getElementById('media-viewport-title');
     const badge = document.getElementById('media-viewport-badge');
@@ -97,6 +105,11 @@ async function loadMediaTier(category) {
             title.textContent = 'Live Radio Broadcasts';
             badge.textContent = 'Live Airwaves';
             await loadLiveRadio();
+
+        } else if (category === 'football') {
+            title.textContent = 'Live Football';
+            badge.textContent = 'Live Matches';
+            await loadFootballMatches();
 
         } else if (category === 'videos') {
             title.textContent = 'Original Platform Videos';
@@ -125,7 +138,7 @@ function escapeForHtmlAttribute(value) {
 
 function renderTVStreamGrid(streams) {
     const grid = document.getElementById('media-viewport-grid');
-    if (!grid) return;
+    if (!grid || activeCategory !== 'live-tv') return;
 
     if (!streams || streams.length === 0) {
         grid.innerHTML = '<p style="grid-column: 1 / -1; text-align: center; color: var(--text-muted); padding: 40px;">No live TV channels available.</p>';
@@ -135,7 +148,7 @@ function renderTVStreamGrid(streams) {
     grid.innerHTML = streams.map(item => `
         <div class="luxury-card" style="padding: 0; display: flex; flex-direction: column; overflow: hidden; height: 100%;">
             <div style="position: relative; aspect-ratio: 16/10; background: #000; overflow: hidden;">
-                <img src="${escapeForHtmlAttribute(item.logo_url || item.cover_url || item.thumbnail_url || '')}" alt="" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.8;">
+                <img src="${escapeForHtmlAttribute(item.logo_url || '')}" alt="" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.8;">
                 <span class="badge badge-verified" style="position: absolute; top: 12px; right: 12px;">Live TV</span>
             </div>
             <div style="padding: 20px; flex: 1; display: flex; flex-direction: column; justify-content: space-between;">
@@ -148,7 +161,7 @@ function renderTVStreamGrid(streams) {
 
 function renderRadioStreamGrid(streams) {
     const grid = document.getElementById('media-viewport-grid');
-    if (!grid) return;
+    if (!grid || activeCategory !== 'live-radio') return;
 
     if (!streams || streams.length === 0) {
         grid.innerHTML = '<p style="grid-column: 1 / -1; text-align: center; color: var(--text-muted); padding: 40px;">No live radio stations available.</p>';
@@ -171,7 +184,7 @@ function renderRadioStreamGrid(streams) {
 
 function renderVideosGrid(streams) {
     const grid = document.getElementById('media-viewport-grid');
-    if (!grid) return;
+    if (!grid || activeCategory !== 'videos') return;
 
     if (!streams || streams.length === 0) {
         grid.innerHTML = '<p style="grid-column: 1 / -1; text-align: center; color: var(--text-muted); padding: 40px;">No videos available.</p>';
@@ -181,7 +194,7 @@ function renderVideosGrid(streams) {
     grid.innerHTML = streams.map(item => `
         <div class="luxury-card" style="padding: 0; display: flex; flex-direction: column; overflow: hidden; height: 100%;">
             <div style="position: relative; aspect-ratio: 16/10; background: #000; overflow: hidden;">
-                <img src="${escapeForHtmlAttribute(item.thumbnail_url || item.cover_url || '')}" alt="" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.8;">
+                <img src="${escapeForHtmlAttribute(item.thumbnail_url || '')}" alt="" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.8;">
                 <span class="badge badge-premium" style="position: absolute; top: 12px; right: 12px;">Originals</span>
             </div>
             <div style="padding: 20px; flex: 1; display: flex; flex-direction: column; justify-content: space-between;">
@@ -194,7 +207,7 @@ function renderVideosGrid(streams) {
 
 function renderMusicGrid(streams) {
     const grid = document.getElementById('media-viewport-grid');
-    if (!grid) return;
+    if (!grid || activeCategory !== 'music') return;
 
     if (!streams || streams.length === 0) {
         grid.innerHTML = '<p style="grid-column: 1 / -1; text-align: center; color: var(--text-muted); padding: 40px;">No music available.</p>';
@@ -222,7 +235,7 @@ async function loadLiveTV() {
     try {
         const { data, error } = await supabase
             .from('media_live_tv')
-            .select('id, name, logo_url, cover_url, thumbnail_url, stream_url, description, country, status, featured')
+            .select('id, name, logo_url, category, stream_url, description, country, status, featured, display_order, is_deleted, is_archived')
             .eq('is_deleted', false)
             .eq('is_archived', false)
             .neq('status', 'offline')
@@ -347,7 +360,7 @@ function setupFootballRealtime() {
 
     footballRealtimeChannel = supabase.channel('football-user-sync')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'football_matches' }, async () => {
-            await loadFootballMatches();
+            if (activeCategory === 'football') await loadFootballMatches();
         })
         .subscribe((status) => {
             if (status !== 'SUBSCRIBED' && status !== 'TIMED OUT') {
@@ -371,7 +384,10 @@ function renderFootballGrid(matches) {
 
     grid.innerHTML = matches.map(item => {
         const titleText = item.title || `${item.home_team} vs ${item.away_team}`;
-        const streamUrl = item.stream_url || DEFAULT_FOOTBALL_STREAM;
+        const homeTeam = item.home_team || 'Home Team';
+        const awayTeam = item.away_team || 'Away Team';
+        const homeLogo = item.team_a_logo_url || '../assets/Icon.png?v=2026.1.7';
+        const awayLogo = item.team_b_logo_url || '../assets/Icon.png?v=2026.1.7';
 
         return `
             <div class="luxury-card" style="display: flex; flex-direction: column; justify-content: space-between; height: 100%; gap: 16px;">
@@ -380,7 +396,18 @@ function renderFootballGrid(matches) {
                     <span class="badge badge-verified">${item.status || 'Live'}</span>
                 </div>
                 <div style="text-align: center;">
-                    <h3 style="font-size: 16px; color: var(--text-primary); margin-bottom: 8px;">${item.home_team} vs ${item.away_team}</h3>
+                    <div style="display: flex; align-items: center; justify-content: center; gap: 20px; margin-bottom: 14px;">
+                        <div style="display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 76px;">
+                            <img src="${escapeForHtmlAttribute(homeLogo)}" alt="${escapeForHtmlAttribute(homeTeam)} logo" data-football-logo-fallback="true" style="width: 56px; height: 56px; object-fit: contain; display: block;" onerror="this.onerror=null; this.src='../assets/Icon.png?v=2026.1.7';">
+                            <span style="font-size: 12px; color: var(--text-primary);">${escapeForHtmlAttribute(homeTeam)}</span>
+                        </div>
+                        <span aria-hidden="true" style="font-size: 13px; color: var(--text-muted);">vs</span>
+                        <div style="display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 76px;">
+                            <img src="${escapeForHtmlAttribute(awayLogo)}" alt="${escapeForHtmlAttribute(awayTeam)} logo" data-football-logo-fallback="true" style="width: 56px; height: 56px; object-fit: contain; display: block;" onerror="this.onerror=null; this.src='../assets/Icon.png?v=2026.1.7';">
+                            <span style="font-size: 12px; color: var(--text-primary);">${escapeForHtmlAttribute(awayTeam)}</span>
+                        </div>
+                    </div>
+                    <h3 style="font-size: 16px; color: var(--text-primary); margin-bottom: 8px;">${escapeForHtmlAttribute(titleText)}</h3>
                     <p style="font-size: 13px; color: var(--text-muted); line-height: 1.6; margin: 0;">${item.match_summary || 'Live football coverage and highlights from Malawi.'}</p>
                 </div>
                 <div style="font-size: 12px; color: var(--text-muted);">Kickoff: ${item.kickoff_at ? new Date(item.kickoff_at).toLocaleString() : 'TBC'}</div>
@@ -402,14 +429,14 @@ function escapeHtml(value) {
         .replace(/'/g, '&#39;');
 }
 
-function detectFootballStreamType(url) {
+function detectMediaStreamType(url) {
     const trimmedUrl = String(url || '').trim().toLowerCase();
     if (!trimmedUrl) return 'external';
     if (trimmedUrl.includes('youtube.com') || trimmedUrl.includes('youtu.be')) return 'youtube';
     if (trimmedUrl.includes('vimeo.com') || trimmedUrl.includes('player.vimeo.com')) return 'vimeo';
     if (trimmedUrl.endsWith('.m3u8') || trimmedUrl.includes('.m3u8') || trimmedUrl.includes('hls')) return 'hls';
-    if (trimmedUrl.endsWith('.mp4')) return 'mp4';
-    if (trimmedUrl.endsWith('.webm')) return 'webm';
+    if (/\.(mp4|m4v)(?:$|\?)/i.test(trimmedUrl)) return 'mp4';
+    if (/\.(webm|ogv|ogg)(?:$|\?)/i.test(trimmedUrl)) return 'webm';
     return 'external';
 }
 
@@ -472,7 +499,7 @@ function buildVimeoEmbedUrl(url) {
     return '';
 }
 
-function buildFootballEmbedUrl(url, streamType) {
+function buildMediaEmbedUrl(url, streamType) {
     const trimmedUrl = String(url || '').trim();
     const normalizedType = String(streamType || '').trim().toLowerCase();
 
@@ -519,35 +546,9 @@ async function ensureHlsLibrary() {
 
 window.openFootballMatchViewer = (matchId) => {
     const match = footballMatches.find(item => item.id === matchId);
-
-    if (!match) {
-        window.playVideoIframe({
-            url: '',
-            title: 'Live Stream',
-            competition: 'Football',
-            matchSummary: 'The selected stream is not available right now.'
-        });
-        return;
-    }
-
-    const sourceUrl = String(match.stream_url || match.original_url || match.embed_url || DEFAULT_FOOTBALL_STREAM || '').trim();
-    const detectedStreamType = detectFootballStreamType(sourceUrl);
-    const playbackUrl = buildFootballEmbedUrl(sourceUrl, detectedStreamType);
-
-    window.playVideoIframe({
-        url: playbackUrl || sourceUrl || DEFAULT_FOOTBALL_STREAM,
-        title: match.title || `${match.home_team} vs ${match.away_team}`,
-        competition: match.competition || 'Football',
-        homeTeam: match.home_team,
-        awayTeam: match.away_team,
-        status: match.status || 'Live',
-        kickoffAt: match.kickoff_at,
-        thumbnailUrl: match.thumbnail_url,
-        homeLogoUrl: match.team_a_logo_url,
-        awayLogoUrl: match.team_b_logo_url,
-        matchSummary: match.match_summary,
-        streamType: detectedStreamType
-    });
+    const sourceUrl = String(match?.stream_url || match?.original_url || match?.embed_url || '').trim();
+    if (!sourceUrl) return;
+    window.location.assign(sourceUrl);
 };
 
 window.playVideoIframe = (payload, title) => {
@@ -557,7 +558,7 @@ window.playVideoIframe = (payload, title) => {
 
     const normalizedUrl = String(viewerPayload.url || '').trim();
     const viewerTitle = viewerPayload.title || 'Live Stream';
-    const detectedStreamType = detectFootballStreamType(normalizedUrl);
+    const detectedStreamType = detectMediaStreamType(normalizedUrl);
     const streamType = String(viewerPayload.streamType || detectedStreamType || 'external').toLowerCase();
 
     if (!normalizedUrl) {
@@ -686,7 +687,7 @@ window.playVideoIframe = (payload, title) => {
 
         if (isYoutube || isVimeo) {
             const iframe = document.createElement('iframe');
-            iframe.src = buildFootballEmbedUrl(normalizedUrl, effectiveStreamType) || normalizedUrl;
+            iframe.src = buildMediaEmbedUrl(normalizedUrl, effectiveStreamType) || normalizedUrl;
             iframe.style.cssText = 'position:absolute; inset:0; width:100%; height:100%; border:0;';
             iframe.allow = 'autoplay; fullscreen; picture-in-picture';
             iframe.allowFullscreen = true;

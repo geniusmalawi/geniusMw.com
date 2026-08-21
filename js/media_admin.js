@@ -130,7 +130,7 @@ function renderMediaList() {
 
 function buildMediaCard(item) {
     const title = item.title || item.name || 'Untitled';
-    const thumb = item.thumbnail_url || item.logo_url || item.cover_url || '';
+    const thumb = item.logo_url || (currentMediaTab === 'videos' ? item.thumbnail_url : '') || (currentMediaTab === 'music' ? item.cover_url : '') || '';
     const desc = item.description || '';
     const badge = item.featured ? '<span class="badge badge-verified">Featured</span>' : '';
     const status = item.status || (item.is_deleted ? 'deleted' : 'published');

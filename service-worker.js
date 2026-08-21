@@ -1,16 +1,18 @@
-const CACHE_VERSION = '2026.1.0';
+const CACHE_VERSION = '2026.1.7';
 const CACHE_NAME = `geniusmw-${CACHE_VERSION}`;
 const CACHE_ASSETS = [
     '/',
     '/index.html',
     '/manifest.json',
-    '/css/style.css?v=2026.1.0',
-    '/js/app.js?v=2026.1.0',
-    '/js/advertising.js?v=2026.1.0',
-    '/js/pwa-install.js?v=2026.1.0',
-    '/js/version-check.js?v=2026.1.0',
-    '/assets/Icon.png?v=2026.1.0',
-    '/assets/Logo.png?v=2026.1.0'
+    '/css/style.css?v=2026.1.7',
+    '/pages/media.html?v=2026.1.7',
+    '/js/media.js?v=2026.1.7',
+    '/js/app.js?v=2026.1.7',
+    '/js/advertising.js?v=2026.1.7',
+    '/js/pwa-install.js?v=2026.1.7',
+    '/js/version-check.js?v=2026.1.7',
+    '/assets/Icon.png?v=2026.1.7',
+    '/assets/Logo.png?v=2026.1.7'
 ];
 
 self.addEventListener('install', (event) => {

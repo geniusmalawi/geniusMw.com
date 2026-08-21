@@ -4742,143 +4742,6 @@ function normalizeFootballText(value) {
     return String(value || '').trim().toLowerCase();
 }
 
-function normalizeFootballStreamType(value) {
-    const normalized = String(value || '').trim().toLowerCase();
-    if (['auto', 'youtube', 'vimeo', 'hls', 'mp4', 'webm', 'external'].includes(normalized)) {
-        return normalized;
-    }
-    return 'auto';
-}
-
-function detectFootballStreamType(url) {
-    const trimmedUrl = String(url || '').trim().toLowerCase();
-    if (!trimmedUrl) return 'external';
-    if (trimmedUrl.includes('youtube.com') || trimmedUrl.includes('youtu.be')) return 'youtube';
-    if (trimmedUrl.includes('vimeo.com') || trimmedUrl.includes('player.vimeo.com')) return 'vimeo';
-    if (trimmedUrl.endsWith('.m3u8') || trimmedUrl.includes('.m3u8') || trimmedUrl.includes('hls')) return 'hls';
-    if (trimmedUrl.endsWith('.mp4')) return 'mp4';
-    if (trimmedUrl.endsWith('.webm')) return 'webm';
-    return 'external';
-}
-
-function buildYoutubeEmbedUrl(url) {
-    const trimmedUrl = String(url || '').trim();
-    if (!trimmedUrl) return '';
-
-    try {
-        const parsedUrl = new URL(trimmedUrl);
-        const host = parsedUrl.hostname.replace(/^www\./, '').toLowerCase();
-
-        if (host === 'youtube.com' || host === 'm.youtube.com') {
-            const videoId = parsedUrl.searchParams.get('v');
-            if (videoId) return `https://www.youtube.com/embed/${videoId}`;
-            if (parsedUrl.pathname.startsWith('/embed/')) {
-                const embedId = parsedUrl.pathname.replace('/embed/', '').split('/')[0];
-                if (embedId) return `https://www.youtube.com/embed/${embedId}`;
-            }
-            if (parsedUrl.pathname === '/live' || parsedUrl.pathname.startsWith('/live/')) {
-                const livePath = parsedUrl.pathname.replace(/^\/live\/?/, '');
-                if (livePath) return `https://www.youtube.com/embed/${livePath}`;
-                const channel = parsedUrl.searchParams.get('channel');
-                if (channel) return `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(channel)}`;
-                return 'https://www.youtube.com/embed/live_stream';
-            }
-            if (parsedUrl.pathname.startsWith('/watch')) {
-                const watchVideoId = parsedUrl.searchParams.get('v');
-                if (watchVideoId) return `https://www.youtube.com/embed/${watchVideoId}`;
-            }
-        }
-
-        if (host === 'youtu.be') {
-            const videoId = parsedUrl.pathname.replace(/^\//, '');
-            if (videoId) return `https://www.youtube.com/embed/${videoId}`;
-        }
-    } catch (err) {
-        return '';
-    }
-
-    return '';
-}
-
-function buildVimeoEmbedUrl(url) {
-    const trimmedUrl = String(url || '').trim();
-    if (!trimmedUrl) return '';
-
-    try {
-        const parsedUrl = new URL(trimmedUrl);
-        const host = parsedUrl.hostname.replace(/^www\./, '').toLowerCase();
-        const pathSegments = parsedUrl.pathname.split('/').filter(Boolean);
-
-        if (host === 'vimeo.com' || host === 'player.vimeo.com') {
-            const videoId = pathSegments[0] || parsedUrl.searchParams.get('video_id');
-            if (videoId) return `https://player.vimeo.com/video/${videoId}`;
-        }
-    } catch (err) {
-        return '';
-    }
-
-    return '';
-}
-
-function buildFootballEmbedUrl(url, streamType) {
-    const trimmedUrl = String(url || '').trim();
-    const normalizedType = normalizeFootballStreamType(streamType);
-
-    if (!trimmedUrl) return '';
-
-    if (normalizedType === 'youtube') {
-        return buildYoutubeEmbedUrl(trimmedUrl) || trimmedUrl;
-    }
-
-    if (normalizedType === 'vimeo') {
-        return buildVimeoEmbedUrl(trimmedUrl) || trimmedUrl;
-    }
-
-    return trimmedUrl;
-}
-
-function validateFootballStreamUrl(url) {
-    const trimmedUrl = String(url || '').trim();
-    const detectedType = detectFootballStreamType(trimmedUrl);
-
-    if (!trimmedUrl) {
-        return { valid: false, error: 'A stream URL is required before publishing.', detectedType };
-    }
-
-    try {
-        const parsedUrl = new URL(trimmedUrl);
-        if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-            return { valid: false, error: 'Please provide a valid public URL starting with http:// or https://.', detectedType };
-        }
-    } catch (err) {
-        return { valid: false, error: 'Please provide a valid public URL starting with http:// or https://.', detectedType };
-    }
-
-    if (detectedType === 'hls' && !trimmedUrl.toLowerCase().endsWith('.m3u8')) {
-        return { valid: false, error: 'HLS streams must use a .m3u8 URL.', detectedType };
-    }
-
-    if ((detectedType === 'mp4' || detectedType === 'webm') && !/\.(mp4|webm)(\?.*)?$/i.test(trimmedUrl)) {
-        return { valid: false, error: 'MP4/WebM streams must use a .mp4 or .webm URL.', detectedType };
-    }
-
-    if (detectedType === 'youtube') {
-        const youtubeEmbedUrl = buildYoutubeEmbedUrl(trimmedUrl);
-        if (!youtubeEmbedUrl) {
-            return { valid: false, error: 'Please provide a valid YouTube Live URL.', detectedType };
-        }
-    }
-
-    if (detectedType === 'vimeo') {
-        const vimeoEmbedUrl = buildVimeoEmbedUrl(trimmedUrl);
-        if (!vimeoEmbedUrl) {
-            return { valid: false, error: 'Please provide a valid Vimeo URL.', detectedType };
-        }
-    }
-
-    return { valid: true, error: null, detectedType };
-}
-
 async function checkFootballMatchDuplicate({ id, title, homeTeam, awayTeam, competition, kickoff }) {
     const { data, error } = await supabase
         .from('football_matches')
@@ -4916,7 +4779,7 @@ function resetFootballForm() {
     const homeLogoInput = document.getElementById('football-logo-home');
     const awayLogoInput = document.getElementById('football-logo-away');
     const thumbnailInput = document.getElementById('football-thumbnail');
-    const streamTypeInput = document.getElementById('football-stream-type');
+    const streamInput = document.getElementById('football-stream');
     const publishStateInput = document.getElementById('football-publish-state');
 
     if (form) form.reset();
@@ -4924,7 +4787,7 @@ function resetFootballForm() {
     if (homeLogoInput) homeLogoInput.value = '';
     if (awayLogoInput) awayLogoInput.value = '';
     if (thumbnailInput) thumbnailInput.value = '';
-    if (streamTypeInput) streamTypeInput.value = 'auto';
+    if (streamInput) streamInput.value = '';
     if (publishStateInput) publishStateInput.value = 'published';
     if (submitButton) submitButton.textContent = 'Publish Match';
     if (cancelButton) cancelButton.hidden = true;
@@ -4953,7 +4816,7 @@ function setFootballFormEditing(match) {
     if (homeInput) homeInput.value = match.home_team || '';
     if (awayInput) awayInput.value = match.away_team || '';
     if (competitionInput) competitionInput.value = match.competition || '';
-    if (streamInput) streamInput.value = match.original_url || match.stream_url || '';
+    if (streamInput) streamInput.value = match.stream_url || match.original_url || match.embed_url || '';
     if (homeLogoInput) homeLogoInput.value = match.team_a_logo_url || '';
     if (awayLogoInput) awayLogoInput.value = match.team_b_logo_url || '';
     if (thumbnailInput) thumbnailInput.value = match.thumbnail_url || '';
@@ -5074,13 +4937,18 @@ function setupContentForms() {
             return;
         }
 
-        const streamValidation = validateFootballStreamUrl(streamUrl);
-        if (!streamValidation.valid) {
-            alert(streamValidation.error);
+        if (!streamUrl) {
+            alert('Please provide a source URL before publishing.');
             return;
         }
 
-        const streamType = normalizeFootballStreamType(streamValidation.detectedType);
+        try {
+            const parsedStreamUrl = new URL(streamUrl);
+            if (!['http:', 'https:'].includes(parsedStreamUrl.protocol)) throw new Error();
+        } catch (err) {
+            alert('Please provide a valid source URL starting with http:// or https://.');
+            return;
+        }
 
         try {
             const isDuplicate = await checkFootballMatchDuplicate({
@@ -5097,16 +4965,13 @@ function setupContentForms() {
                 return;
             }
 
-            const embedUrl = buildFootballEmbedUrl(streamUrl, streamType);
             const payload = {
                 title,
                 home_team: homeTeam,
                 away_team: awayTeam,
                 competition: competition || 'Malawi Football',
-                stream_type: streamType,
                 stream_url: streamUrl,
                 original_url: streamUrl,
-                embed_url: embedUrl,
                 team_a_logo_url: homeLogoUrl || null,
                 team_b_logo_url: awayLogoUrl || null,
                 thumbnail_url: thumbnailUrl || null,
