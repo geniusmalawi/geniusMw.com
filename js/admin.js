@@ -8,8 +8,6 @@
 // =====================================================================
 
 import { supabase, storageAPI, validateFile } from './supabase.js';
-import { createAdvertisement, updateAdvertisement, deleteAdvertisement, archiveAdvertisement, restoreAdvertisement, toggleAdvertisementActive, duplicateAdvertisement, getAdvertisementById, getAdvertisements, getAdvertisementTypes, getDisplayLocations, getAudienceOptions } from './advertising.js';
-import './media_admin.js?v=2.0.2';
 
 let currentAdminId = null;
 let currentAdminRole = 'user';
@@ -78,20 +76,17 @@ let newsWorkflowState = {
 
 document.addEventListener('DOMContentLoaded', async () => {
     try {
-        await verifyAdminPrivileges();
+        if (!(await verifyAdminPrivileges())) {
+            dismissSplashLoader();
+            return;
+        }
         dismissSplashLoader();
 
         try { setupAdminNavigation(); } catch (err) { console.warn('Admin navigation unavailable:', err?.message || err); }
         try { initializeAdminSectionActions(); } catch (err) { console.warn('Admin toolbar actions unavailable:', err?.message || err); }
         try { initializeUsersModule(); } catch (err) { console.warn('Users module unavailable:', err?.message || err); }
-        try { initializeBusinessPagesModule(); } catch (err) { console.warn('Business pages module unavailable:', err?.message || err); }
-        try { await initializeJobsModule(); } catch (err) { console.warn('Jobs module unavailable:', err?.message || err); }
-        try { setupMarketplaceAdminRealtime(); } catch (err) { console.warn('Marketplace admin sync unavailable:', err?.message || err); }
-        // Football admin sync removed per Media module simplification
-        try { setupContentForms(); } catch (err) { console.warn('Content forms unavailable:', err?.message || err); }
-        try { setupGovernmentManager(); } catch (err) { console.warn('Government manager unavailable:', err?.message || err); }
-        try { initializeAdvertisingModule(); } catch (err) { console.warn('Advertising module unavailable:', err?.message || err); }
         try { await loadControlConsole(); } catch (err) { console.warn('Admin console unavailable:', err?.message || err); }
+        try { await initializeMsofiLibraryIndexing(); } catch (err) { console.warn('Msofi library indexing console unavailable:', err?.message || err); }
         try { await initializePaymentsModule(); } catch (err) { console.warn('Payments module unavailable:', err?.message || err); }
     } catch (err) {
         console.error('Admin initialization exception:', err?.message || err);
@@ -107,35 +102,30 @@ document.addEventListener('DOMContentLoaded', async () => {
 // 1. SECURITY & CONSOLE AUTHENTICATION CHECK
 // ==========================================
 async function verifyAdminPrivileges() {
-    try {
-        const { data: { session }, error: sessionErr } = await supabase.auth.getSession();
-        if (sessionErr) {
-            console.warn('Admin session lookup failed:', sessionErr.message);
-        }
+    const { data, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError) throw sessionError;
 
-        if (session?.user?.id) {
-            currentAdminId = session.user.id;
-            try {
-                const { data: profile, error: profileErr } = await supabase
-                    .from('profiles')
-                    .select('role')
-                    .eq('id', currentAdminId)
-                    .single();
-
-                if (!profileErr && profile?.role) {
-                    currentAdminRole = profile.role;
-                    return true;
-                }
-            } catch (profileErr) {
-                console.warn('Admin profile lookup failed:', profileErr?.message || profileErr);
-            }
-        }
-
-        return true;
-    } catch (err) {
-        console.warn('Admin workspace initialized in read-only mode:', err?.message || err);
-        return true;
+    const userId = data?.session?.user?.id;
+    if (!userId) {
+        window.location.replace('../pages/login.html');
+        return false;
     }
+
+    const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', userId)
+        .single();
+    if (profileError) throw profileError;
+
+    if (profile?.role !== 'super_admin') {
+        window.location.replace('../index.html');
+        return false;
+    }
+
+    currentAdminId = userId;
+    currentAdminRole = profile.role;
+    return true;
 }
 
 function dismissSplashLoader() {
@@ -500,8 +490,6 @@ function initializeAdvertisingModule() {
 async function loadControlConsole() {
     await Promise.all([
         updatePlatformMetrics().catch(err => console.warn('Platform metrics unavailable:', err?.message || err)),
-        fetchMarketplaceQueue().catch(err => console.warn('Marketplace queue unavailable:', err?.message || err)),
-        fetchContentQueue().catch(err => console.warn('Content queue unavailable:', err?.message || err)),
         fetchReportsQueue().catch(err => console.warn('Reports queue unavailable:', err?.message || err)),
         renderWorkspaceOverview().catch(err => console.warn('Workspace overview unavailable:', err?.message || err))
     ]);
@@ -2495,10 +2483,169 @@ function setupAdminNavigation() {
     activateSection(validSection);
 }
 
+async function callMsofiLibraryAdmin(body) {
+    const { data, error } = await supabase.functions.invoke('msofi-library', { body });
+    if (error) throw new Error(error.message || 'The Msofi library service could not be reached.');
+    if (!data?.success) throw new Error(data?.error || 'The Msofi library service returned an unexpected response.');
+    return data;
+}
+
+function setLibraryIndexFeedback(message, isError = false) {
+    const feedback = document.getElementById('library-index-feedback');
+    if (!feedback) return;
+    feedback.textContent = message;
+    feedback.classList.toggle('is-error', isError);
+}
+
+function renderLibraryIndexStatus(payload) {
+    const summary = document.getElementById('library-index-summary');
+    const documentsContainer = document.getElementById('library-index-documents');
+    const jobsContainer = document.getElementById('library-index-jobs');
+    const documents = Array.isArray(payload?.documents) ? payload.documents : [];
+    const jobs = Array.isArray(payload?.jobs) ? payload.jobs : [];
+    if (!summary || !documentsContainer || !jobsContainer) return;
+
+    const counts = documents.reduce((result, document) => {
+        result[document.status] = (result[document.status] || 0) + 1;
+        return result;
+    }, {});
+    summary.innerHTML = [
+        ['Indexed', counts.indexed || 0],
+        ['Queued', counts.queued || 0],
+        ['Failed', counts.failed || 0]
+    ].map(([label, count]) => `
+        <div class="luxury-card metric-card">
+            <span>${escapeHtml(label)}</span>
+            <strong>${Number(count)}</strong>
+        </div>
+    `).join('');
+
+    documentsContainer.innerHTML = documents.length ? documents.map((document) => {
+        const updatedAt = document.updated_at ? new Date(document.updated_at).toLocaleString() : 'Not available';
+        const indexedAt = document.indexed_at ? new Date(document.indexed_at).toLocaleString() : 'Not indexed';
+        const failure = document.error_message
+            ? `<p class="library-index-error">${escapeHtml(document.error_message)}</p>`
+            : '';
+        const retry = document.status === 'failed'
+            ? `<button type="button" class="btn-secondary" data-library-index-retry="${escapeHtml(document.id)}">Retry indexing</button>`
+            : '';
+        const nextVisibility = document.visibility === 'public' ? 'private' : 'public';
+        const visibilityButton = `<button type="button" class="btn-secondary" data-library-index-visibility="${escapeHtml(document.id)}" data-next-visibility="${nextVisibility}">${nextVisibility === 'public' ? 'Publish to Msofi' : 'Make private'}</button>`;
+        return `
+            <article class="library-index-item">
+                <div class="library-index-item-main">
+                    <strong>${escapeHtml(document.title || 'Untitled document')}</strong>
+                    <span>${escapeHtml([document.subject, document.level, document.category].filter(Boolean).join(' · ') || 'Library document')}</span>
+                    <small>Status: ${escapeHtml(document.status)} · Sections: ${Number(document.section_count || 0)} · Updated: ${escapeHtml(updatedAt)} · Indexed: ${escapeHtml(indexedAt)}</small>
+                    ${failure}
+                </div>
+                <div class="library-index-item-actions">${retry}${visibilityButton}</div>
+            </article>
+        `;
+    }).join('') : '<p class="library-index-empty">No Google Drive documents have been indexed yet. Start a catalog sync to queue eligible files.</p>';
+
+    jobsContainer.innerHTML = jobs.length ? jobs.map((job) => `
+        <article class="library-index-item library-index-job">
+            <div class="library-index-item-main">
+                <strong>${escapeHtml(job.job_type === 'sync_catalog' ? 'Catalog sync' : 'Document indexing')}</strong>
+                <span>Status: ${escapeHtml(job.status)} · Attempts: ${Number(job.attempts || 0)}</span>
+                <small>${job.created_at ? escapeHtml(new Date(job.created_at).toLocaleString()) : ''}</small>
+                ${job.error_message ? `<p class="library-index-error">${escapeHtml(job.error_message)}</p>` : ''}
+            </div>
+        </article>
+    `).join('') : '<p class="library-index-empty">No indexing jobs yet.</p>';
+}
+
+async function refreshMsofiLibraryStatus() {
+    const refreshButton = document.getElementById('library-index-refresh');
+    if (refreshButton) refreshButton.disabled = true;
+    try {
+        const payload = await callMsofiLibraryAdmin({ action: 'list_status' });
+        renderLibraryIndexStatus(payload);
+        setLibraryIndexFeedback('Library index status is up to date.');
+    } finally {
+        if (refreshButton) refreshButton.disabled = false;
+    }
+}
+
+async function initializeMsofiLibraryIndexing() {
+    const syncButton = document.getElementById('library-index-sync');
+    const refreshButton = document.getElementById('library-index-refresh');
+    const documentsContainer = document.getElementById('library-index-documents');
+    if (!syncButton || !refreshButton || !documentsContainer) return;
+
+    refreshButton.addEventListener('click', async () => {
+        try {
+            await refreshMsofiLibraryStatus();
+        } catch (err) {
+            setLibraryIndexFeedback(err?.message || 'Unable to refresh library index status.', true);
+        }
+    });
+
+    syncButton.addEventListener('click', async () => {
+        syncButton.disabled = true;
+        setLibraryIndexFeedback('Starting a background sync of the existing MEBV catalog…');
+        try {
+            const result = await callMsofiLibraryAdmin({ action: 'sync_catalog' });
+            setLibraryIndexFeedback(result.message || 'Catalog sync queued.');
+            await refreshMsofiLibraryStatus();
+            window.setTimeout(() => {
+                refreshMsofiLibraryStatus().catch((err) => setLibraryIndexFeedback(err?.message || 'Unable to refresh index status.', true));
+            }, 2500);
+        } catch (err) {
+            setLibraryIndexFeedback(err?.message || 'Unable to start the library catalog sync.', true);
+        } finally {
+            syncButton.disabled = false;
+        }
+    });
+
+    documentsContainer.addEventListener('click', async (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const retryButton = target?.closest('[data-library-index-retry]');
+        const visibilityButton = target?.closest('[data-library-index-visibility]');
+        if (retryButton) {
+            retryButton.disabled = true;
+            try {
+                await callMsofiLibraryAdmin({
+                    action: 'retry_document',
+                    document_id: retryButton.dataset.libraryIndexRetry
+                });
+                setLibraryIndexFeedback('Document reindexing has been queued.');
+                await refreshMsofiLibraryStatus();
+            } catch (err) {
+                setLibraryIndexFeedback(err?.message || 'Unable to retry document indexing.', true);
+                retryButton.disabled = false;
+            }
+            return;
+        }
+        if (visibilityButton) {
+            visibilityButton.disabled = true;
+            try {
+                const result = await callMsofiLibraryAdmin({
+                    action: 'set_visibility',
+                    document_id: visibilityButton.dataset.libraryIndexVisibility,
+                    visibility: visibilityButton.dataset.nextVisibility
+                });
+                setLibraryIndexFeedback(result.visibility === 'public'
+                    ? 'Document is now available in Msofi search.'
+                    : 'Document is now private and hidden from Msofi search.');
+                await refreshMsofiLibraryStatus();
+            } catch (err) {
+                setLibraryIndexFeedback(err?.message || 'Unable to update document visibility.', true);
+                visibilityButton.disabled = false;
+            }
+        }
+    });
+
+    try {
+        await refreshMsofiLibraryStatus();
+    } catch (err) {
+        setLibraryIndexFeedback(err?.message || 'Unable to load library index status.', true);
+    }
+}
+
 function initializeAdminSectionActions() {
     const toolbarButtons = Array.from(document.querySelectorAll('.section-toolbar-actions button'));
-    initializeMediaContentManager();
-    initializeNewsWorkflow();
     toolbarButtons.forEach(button => {
         const label = String(button?.textContent || '').trim().toLowerCase();
 
@@ -2514,22 +2661,6 @@ function initializeAdminSectionActions() {
                 const reportTab = document.querySelector('.admin-nav-item[data-admin-section="reports"]');
                 reportTab?.click();
                 window.dispatchEvent(new CustomEvent('admin:section', { detail: 'reports' }));
-            });
-            return;
-        }
-
-        if (label === 'add match') {
-            button.addEventListener('click', () => {
-                const form = document.getElementById('football-match-form');
-                form?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            });
-            return;
-        }
-
-        if (label === 'add portal') {
-            button.addEventListener('click', () => {
-                const portalForm = document.getElementById('gov-portal-form');
-                portalForm?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             });
             return;
         }
@@ -2552,99 +2683,21 @@ function initializeAdminSectionActions() {
 
         if (label === 'export') {
             button.addEventListener('click', () => {
-                const activeSection = getActiveAdminSection();
-                if (activeSection === 'users') {
+                if (getActiveAdminSection() === 'users') {
                     exportUsersToCsv();
-                } else if (activeSection === 'marketplace') {
-                    window.open('../pages/marketplace.html', '_blank', 'noopener,noreferrer');
-                } else if (activeSection === 'government') {
-                    window.open('../pages/government.html', '_blank', 'noopener,noreferrer');
-                } else {
-                    window.open('../pages/search.html', '_blank', 'noopener,noreferrer');
                 }
             });
-            return;
-        }
-
-            if (label === 'filters') {
-            button.addEventListener('click', () => {
-                const activeSection = getActiveAdminSection();
-                if (activeSection === 'media') {
-                    const searchInput = document.getElementById('media-manager-search');
-                    searchInput?.focus();
-                    searchInput?.select();
-                } else if (activeSection === 'books') {
-                    window.open('../pages/books.html', '_blank', 'noopener,noreferrer');
-                } else if (activeSection === 'jobs') {
-                    window.open('../pages/jobs.html', '_blank', 'noopener,noreferrer');
-                } else if (activeSection === 'news') {
-                    window.open('../pages/news.html', '_blank', 'noopener,noreferrer');
-                } else {
-                    window.open('../pages/search.html', '_blank', 'noopener,noreferrer');
-                }
-            });
-            return;
-        }
-
-        if (label === 'new job') {
-            button.addEventListener('click', () => {
-                const jobsTab = document.querySelector('.admin-nav-item[data-admin-section="jobs"]');
-                jobsTab?.click();
-                setTimeout(() => {
-                    document.getElementById('jobs-create-btn')?.click();
-                }, 120);
-            });
-            return;
-        }
-
-        if (label === 'new article' || label === 'add new article') {
-            button.addEventListener('click', () => {
-                const activeSection = getActiveAdminSection();
-                if (activeSection === 'news') {
-                    openCreateNewsArticleModal();
-                }
-            });
-            return;
-        }
-
-        if (label === 'archive') {
-            button.addEventListener('click', () => {
-                window.open('../pages/books.html', '_blank', 'noopener,noreferrer');
-            });
-            return;
-        }
-
-        if (label === 'new ad') {
-                button.addEventListener('click', () => {
-                    window.open('/', '_blank', 'noopener,noreferrer');
-                });
             return;
         }
 
         if (label === 'approve') {
             button.addEventListener('click', () => {
                 const activeSection = getActiveAdminSection();
-                if (activeSection === 'marketplace') {
-                    document.querySelector('#admin-marketplace-listings-queue .btn-primary')?.click();
-                } else if (activeSection === 'payments') {
+                if (activeSection === 'payments') {
                     document.querySelector('#admin-payments-section-queue .btn-primary')?.click();
                 } else if (activeSection === 'security') {
                     document.querySelector('#admin-reports-queue .btn-primary')?.click();
                 }
-            });
-            return;
-        }
-
-        if (label === 'drafts') {
-            button.addEventListener('click', () => {
-                window.open('../pages/news.html', '_blank', 'noopener,noreferrer');
-            });
-            return;
-        }
-
-        if (label === 'new broadcast') {
-            button.addEventListener('click', () => {
-                window.open('../pages/support.html', '_blank', 'noopener,noreferrer');
             });
             return;
         }
@@ -2663,23 +2716,6 @@ function initializeAdminSectionActions() {
             return;
         }
 
-        if (label === 'upcoming') {
-            button.addEventListener('click', () => {
-                const kickoffInput = document.getElementById('football-kickoff');
-                kickoffInput?.focus();
-            });
-            return;
-        }
-
-        if (label === 'add story') {
-            button.addEventListener('click', () => {
-                const modal = document.getElementById('media-content-manager-modal');
-                modal?.classList.remove('hidden');
-                document.body.classList.add('modal-open');
-                document.getElementById('media-manager-headline')?.focus();
-            });
-            return;
-        }
     });
 }
 
@@ -2738,56 +2774,17 @@ async function safeAuditLog(action, table_name, record_id, new_data) {
 
 async function updatePlatformMetrics() {
     try {
-        const metricIds = {
-            users: document.getElementById('metric-users'),
-            marketplace: document.getElementById('metric-marketplace-overview'),
-            business: document.getElementById('metric-business-overview'),
-            news: document.getElementById('metric-news-overview'),
-            jobs: document.getElementById('metric-jobs-overview'),
-            government: document.getElementById('metric-government-overview')
-        };
+        const usersMetric = document.getElementById('metric-users');
+        if (!usersMetric) return;
 
-        const queryTargets = [
-            async () => {
-                const { count, error } = await supabase
-                    .from('profiles')
-                    .select('*', { count: 'exact', head: true })
-                    .is('deleted_at', null);
-                if (error) throw error;
-                if (metricIds.users) metricIds.users.textContent = count ?? 0;
-            },
-            async () => {
-                const counts = await queryOverviewCounts('marketplace_listings', ['pending', 'approved', 'rejected', 'sold']);
-                const summary = counts.pending + counts.approved + counts.rejected + counts.sold;
-                if (metricIds.marketplace) metricIds.marketplace.textContent = summary ? `${summary} total` : '0';
-            },
-            async () => {
-                const counts = await queryBusinessOverviewCounts();
-                const summary = counts.pending + counts.verified + counts.rejected;
-                if (metricIds.business) metricIds.business.textContent = summary ? `${summary} total` : '0';
-            },
-            async () => {
-                const counts = await queryOverviewCounts('news_articles', ['draft', 'published']);
-                const summary = counts.draft + counts.published;
-                if (metricIds.news) metricIds.news.textContent = summary ? `${summary} total` : '0';
-            },
-            async () => {
-                const counts = await queryJobOverviewCounts();
-                const summary = counts.active + counts.expired + counts.pending;
-                if (metricIds.jobs) metricIds.jobs.textContent = summary ? `${summary} total` : '0';
-            },
-            async () => {
-                const counts = await queryOverviewCounts('government_forms', ['active']);
-                const summary = counts.active;
-                if (metricIds.government) metricIds.government.textContent = summary ? `${summary} total` : '0';
-            }
-        ];
-
-        await Promise.all(queryTargets.map(runQuery => runQuery().catch(err => {
-            console.warn('Overview metric query failed:', err?.message || err);
-        })));
+        const { count, error } = await supabase
+            .from('profiles')
+            .select('*', { count: 'exact', head: true })
+            .is('deleted_at', null);
+        if (error) throw error;
+        usersMetric.textContent = count ?? 0;
     } catch (err) {
-        console.error('Failed to compute system metrics:', err.message);
+        console.error('Failed to compute user metrics:', err?.message || err);
     }
 }
 
@@ -2870,82 +2867,27 @@ async function renderWorkspaceOverview() {
     const quickActions = document.getElementById('workspace-quick-actions');
     const activityList = document.getElementById('recent-activity-list');
     const moduleHealth = document.getElementById('workspace-module-health');
-    const marketplaceChart = document.getElementById('overview-chart-marketplace');
-    const contentChart = document.getElementById('overview-chart-content');
 
     if (!summaryList || !quickActions || !activityList || !moduleHealth) return;
 
-    try {
-        const [{ data: marketplaceData, error: marketplaceErr }, { data: businessData, error: businessErr }, { data: newsData, error: newsErr }, { data: jobsData, error: jobsErr }, { data: governmentData, error: governmentErr }, { data: footballData, error: footballErr }, { data: activityData, error: activityErr }] = await Promise.all([
-            safeQuery('marketplace_listings', 'status'),
-            safeQuery('business_pages', 'verified'),
-            safeQuery('news_articles', 'status'),
-            safeQuery('jobs', 'status'),
-            safeQuery('government_forms', 'status'),
-            safeQuery('football_matches', 'status'),
-            safeQueryActivity()
-        ]);
+    summaryList.innerHTML = [
+        renderSummaryItem('Primary product', 'Msofi AI'),
+        renderSummaryItem('AI workspace', 'Chat, files, image generation, and conversation history'),
+        renderSummaryItem('Platform controls', 'Users, authentication, subscriptions, and payments')
+    ].join('');
 
-        if (marketplaceErr || businessErr || newsErr || jobsErr || governmentErr || footballErr) {
-            throw new Error('One or more overview modules failed to load.');
-        }
+    quickActions.innerHTML = [
+        actionButton('Manage Users'),
+        actionButton('Review Payments'),
+        actionButton('Security & Audit')
+    ].join('');
 
-        const marketplaceStatuses = summarizeStatusRows(marketplaceData || [], ['pending', 'approved', 'rejected', 'sold']);
-        const businessStatuses = summarizeBusinessRows(businessData || []);
-        const contentStatuses = summarizeStatusRows(newsData || [], ['draft', 'published']);
-        const jobStatuses = summarizeJobRows(jobsData || []);
-        const governmentStatuses = summarizeStatusRows(governmentData || [], ['active']);
-        const footballStatuses = summarizeFootballRows(footballData || []);
-        const governmentServiceCount = (await safeQuery('government_portals', 'institution')).data?.length || 0;
-        const governmentContactCount = (await safeQuery('government_hotlines', 'institution_name')).data?.length || 0;
-
-        summaryList.innerHTML = [
-            renderSummaryItem('Marketplace', `${marketplaceStatuses.pending} pending`, `${marketplaceStatuses.approved} approved`, `${marketplaceStatuses.rejected} rejected`, `${marketplaceStatuses.sold} sold`),
-            renderSummaryItem('Business Pages', `${businessStatuses.pending} pending`, `${businessStatuses.verified} verified`, `${businessStatuses.rejected} rejected`),
-            renderSummaryItem('Books', 'This module has not yet been configured.'),
-            renderSummaryItem('News', `${contentStatuses.draft} drafts`, `${contentStatuses.published} published`, `${(newsData || []).length} total`),
-            renderSummaryItem('Jobs', `${jobStatuses.active} active`, `${jobStatuses.expired} expired`, `${jobStatuses.pending} pending`),
-            renderSummaryItem('Football', `${footballStatuses.live} live`, `${footballStatuses.upcoming} upcoming`, `${footballStatuses.completed} completed`),
-            renderSummaryItem('Government Services', `${governmentServiceCount} services`, `${(governmentData || []).length} forms`, `${governmentContactCount} contacts`),
-            renderSummaryItem('Advertising', 'This module has not yet been configured.')
-        ].join('');
-
-        quickActions.innerHTML = [
-            actionButton('Go to Marketplace', () => document.querySelector('.admin-nav-item[data-admin-section="marketplace"]')?.click()),
-            actionButton('Review Business Pages', () => document.querySelector('.admin-nav-item[data-admin-section="business"]')?.click()),
-            actionButton('Open News Workspace', () => document.querySelector('.admin-nav-item[data-admin-section="news"]')?.click()),
-            actionButton('Manage Jobs', () => document.querySelector('.admin-nav-item[data-admin-section="jobs"]')?.click()),
-            actionButton('Open Government Services', () => document.querySelector('.admin-nav-item[data-admin-section="government"]')?.click())
-        ].join('');
-
-        activityList.innerHTML = (activityData || []).slice(0, 8).map(item => `
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid rgba(255,255,255,0.05);">
-                <div>
-                    <strong style="display:block; font-size:13px; color:var(--text-primary);">${escapeHtml(item.title)}</strong>
-                    <span style="display:block; font-size:11px; color:var(--text-muted); margin-top:4px;">${escapeHtml(item.detail)}</span>
-                </div>
-                <span style="font-size:11px; color:var(--gold-base); white-space:nowrap;">${escapeHtml(item.when)}</span>
-            </div>
-        `).join('');
-
-        moduleHealth.innerHTML = [
-            moduleBadge('Marketplace', marketplaceStatuses.pending > 0 ? 'Needs review' : 'Healthy'),
-            moduleBadge('News', contentStatuses.published > 0 ? 'Publishing live' : 'No published posts'),
-            moduleBadge('Government', governmentStatuses.active > 0 ? 'Services available' : 'No active forms'),
-            moduleBadge('Football', footballStatuses.live > 0 ? 'Live match active' : 'No live match')
-        ].join('');
-
-        if (marketplaceChart) marketplaceChart.innerHTML = renderChartMarkup('Marketplace Status', marketplaceStatuses);
-        if (contentChart) contentChart.innerHTML = renderChartMarkup('Content Snapshot', { draft: contentStatuses.draft, published: contentStatuses.published, pending: jobStatuses.pending });
-    } catch (err) {
-        summaryList.innerHTML = `<p style="font-size:13px; color:var(--text-muted);">This module has not yet been configured.</p>`;
-        quickActions.innerHTML = `<p style="font-size:13px; color:var(--text-muted);">Quick actions are unavailable until the workspace data is configured.</p>`;
-        activityList.innerHTML = `<p style="font-size:13px; color:var(--text-muted);">Recent activity is unavailable right now.</p>`;
-        moduleHealth.innerHTML = `<p style="font-size:13px; color:var(--text-muted);">No overview data available.</p>`;
-        if (marketplaceChart) marketplaceChart.innerHTML = '<p style="font-size:13px; color:var(--text-muted);">No chart data available.</p>';
-        if (contentChart) contentChart.innerHTML = '<p style="font-size:13px; color:var(--text-muted);">No chart data available.</p>';
-        console.warn('Workspace overview could not be rendered:', err?.message || err);
-    }
+    activityList.innerHTML = '<p style="font-size:13px; color:var(--text-muted);">Administrative activity continues to be recorded by the platform audit logger.</p>';
+    moduleHealth.innerHTML = [
+        moduleBadge('Msofi AI', 'Primary product'),
+        moduleBadge('Authentication', 'Enabled'),
+        moduleBadge('Subscriptions', 'Managed')
+    ].join('');
 }
 
 function renderSummaryItem(title, ...values) {
@@ -4075,25 +4017,13 @@ function formatRelativeTime(value) {
 }
 
 window.__workspaceAction = (label) => {
-    if (label === 'Go to Marketplace') {
-        document.querySelector('.admin-nav-item[data-admin-section="marketplace"]')?.click();
-        return;
-    }
-    if (label === 'Review Business Pages') {
-        document.querySelector('.admin-nav-item[data-admin-section="business"]')?.click();
-        return;
-    }
-    if (label === 'Open News Workspace') {
-        document.querySelector('.admin-nav-item[data-admin-section="news"]')?.click();
-        return;
-    }
-    if (label === 'Manage Jobs') {
-        document.querySelector('.admin-nav-item[data-admin-section="jobs"]')?.click();
-        return;
-    }
-    if (label === 'Open Government Services') {
-        document.querySelector('.admin-nav-item[data-admin-section="government"]')?.click();
-    }
+    const sectionByAction = {
+        'Manage Users': 'users',
+        'Review Payments': 'payments',
+        'Security & Audit': 'security'
+    };
+    const section = sectionByAction[label];
+    if (section) document.querySelector(`.admin-nav-item[data-admin-section="${section}"]`)?.click();
 };
 
 // ==========================================
@@ -4458,7 +4388,7 @@ function renderMarketplaceListingModalContent(listing, sellerProfile, businessPa
                     </div>` : ''}
                     ${businessPage ? `<div style="background: rgba(255,255,255,0.03); border-radius: var(--radius-md); padding: 12px;">
                         <div style="font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.08em;">Business Link</div>
-                        <a href="${escapeHtml(businessPage.website || '../pages/directory.html')}" target="_blank" rel="noopener" style="display:inline-block; margin-top:8px; color:var(--gold-base);">Open business page</a>
+                        <a href="${escapeHtml(businessPage.website || '../index.html')}" target="_blank" rel="noopener" style="display:inline-block; margin-top:8px; color:var(--gold-base);">Open business page</a>
                     </div>` : ''}
                 </div>
             </div>
@@ -4617,7 +4547,7 @@ window.viewMarketplaceSeller = async (sellerId) => {
                     </div>
                 </div>
                 ${businessPage ? `<div style="display:flex; justify-content:flex-start;">
-                    <a href="${escapeHtml(businessPage.website || '../pages/directory.html')}" target="_blank" rel="noopener" class="btn-secondary" style="padding:10px 14px; font-size:12px;">Open Business Page</a>
+                    <a href="${escapeHtml(businessPage.website || '../index.html')}" target="_blank" rel="noopener" class="btn-secondary" style="padding:10px 14px; font-size:12px;">Open Business Page</a>
                 </div>` : ''}
             </div>
         `;
@@ -5052,8 +4982,6 @@ async function refreshFootballLiveData() {
 }
 
 window.refreshAdminQueues = async () => {
-    await fetchContentQueue();
-    await fetchMarketplaceQueue();
     await initializePaymentsModule();
     await fetchReportsQueue();
 };

@@ -6,24 +6,24 @@
 // Dependencies: js/supabase.js
 // =====================================================================
 
-import { supabase, authAPI } from './supabase.js';
+import { supabase, authAPI, getAuthRedirectPath } from './supabase.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
-    // Dismiss Login Page Loader
     dismissSplashLoader();
-
-    // Session Pre-Check: Prevent authenticated users from visiting login
-    const session = await supabase.auth.getSession();
-    if (session?.data?.session) {
-        window.location.replace('/');
-        return;
-    }
-
-    // Initialize Event Bindings
     setupAuthMethodTabs();
     setupEmailForm();
     setupPhoneOTPFlow();
     setupSSOButtons();
+    setupPasswordVisibility();
+    preserveReturnDestination();
+
+    try {
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+        if (data?.session) window.location.replace(getAuthRedirectPath());
+    } catch (error) {
+        displayAlert(error.message || 'Unable to verify your sign-in session. Please try again.');
+    }
 });
 
 // ==========================================
@@ -123,13 +123,9 @@ function setupEmailForm() {
         }
 
         try {
-            // Initiate Supabase Auth sign-in
-            await authAPI.signIn(email, password);
-            
-            displayAlert('Authentication successful. Routing to Super Dashboard...', 'success');
-            setTimeout(() => {
-                window.location.replace('/');
-            }, 1000);
+            const result = await authAPI.signIn(email, password);
+            if (!result?.session) throw new Error('Sign-in completed without an active session. Please try again.');
+            window.location.replace(getAuthRedirectPath());
         } catch (error) {
             displayAlert(error.message || 'An error occurred during secure sign-in. Please check credentials.');
         }
@@ -194,12 +190,9 @@ function setupPhoneOTPFlow() {
         }
 
         try {
-            await authAPI.verifyPhoneOTP(targetPhoneNumber, otpToken);
-
-            displayAlert('Profile key verified. Access granted.', 'success');
-            setTimeout(() => {
-                window.location.replace('/');
-            }, 1000);
+            const result = await authAPI.verifyPhoneOTP(targetPhoneNumber, otpToken);
+            if (!result?.session) throw new Error('Verification completed without an active session. Please try again.');
+            window.location.replace(getAuthRedirectPath());
         } catch (error) {
             displayAlert(error.message || 'Verification failed. The code provided may be invalid or expired.');
         }
@@ -212,6 +205,29 @@ function setupPhoneOTPFlow() {
         otpStep.style.display = 'none';
         otpInput.value = '';
         phoneInput.focus();
+    });
+}
+
+function setupPasswordVisibility() {
+    document.querySelectorAll('[data-password-toggle]').forEach((toggle) => {
+        toggle.addEventListener('click', () => {
+            const input = document.getElementById(toggle.dataset.passwordToggle);
+            if (!(input instanceof HTMLInputElement)) return;
+            const showPassword = input.type === 'password';
+            input.type = showPassword ? 'text' : 'password';
+            toggle.textContent = showPassword ? 'Hide' : 'Show';
+            toggle.setAttribute('aria-label', `${showPassword ? 'Hide' : 'Show'} password`);
+            toggle.setAttribute('aria-pressed', String(showPassword));
+        });
+    });
+}
+
+function preserveReturnDestination() {
+    if (!new URLSearchParams(window.location.search).has('next')) return;
+    document.querySelectorAll('[data-preserve-next]').forEach((link) => {
+        const target = new URL(link.href, window.location.href);
+        target.searchParams.set('next', getAuthRedirectPath());
+        link.href = target.toString();
     });
 }
 

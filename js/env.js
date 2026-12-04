@@ -15,7 +15,7 @@ export const ENV = {
     // Platform Identity Configurations
     PLATFORM_NAME: "Genius Malawi",
     PLATFORM_SLOGAN: "Connecting Malawi. Empowering Every Dream.",
-    VERSION: "2026.1.7",
+    VERSION: "2026.1.11",
 
     // Central Helpdesk Contact Anchors
     SUPPORT_EMAIL: "geniusmalawi2026@gmail.com",

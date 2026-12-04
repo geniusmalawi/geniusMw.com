@@ -8,7 +8,7 @@
 // =====================================================================
 
 import { supabase, authAPI, storageAPI, validateFile, subscribeToProfileUpdates } from './supabase.js';
-import { detectLibraryIntent, searchMebvLibrary, renderLibraryResultsHtml, escapeHtml } from './msofi-gateway.js';
+import { detectLibraryIntent, searchMebvLibrary, escapeHtml } from './msofi-gateway.js';
 
 const DEBUG = false;
 const debugLog = (...args) => {
@@ -27,6 +27,7 @@ let currentDailyUsage = { chat_count: 0, pdf_upload_count: 0, image_gen_count: 0
 let attachedFileInstance = null;
 let pendingLibraryResults = null;
 let pendingLibraryQuery = null;
+let activeLibraryDocumentId = null;
 let persistedConversationTurns = [];
 let aiConversationSubscription = null;
 let conversationHistory = [];
@@ -38,7 +39,6 @@ let messageToolbarSequence = 0;
 let suppressAutoScroll = false;
 let scrollToBottomButton = null;
 let profileSaveInFlight = false;
-let profilePhotoUploadInFlight = false;
 let sidebarSearchActiveIndex = -1;
 const SCROLL_BOTTOM_DISTANCE = 160;
 const SCROLL_BUTTON_FADE_DISTANCE = 240;
@@ -83,10 +83,11 @@ function showAboutMsofiModal() {
             <div class="msofi-modal-header">
                 <div>
                     <div class="msofi-modal-title">About Msofi AI</div>
-                    <div class="msofi-toast-body" style="margin-top:6px;">Msofi AI is a focused, monochrome workspace for secure conversations, document analysis, and practical support for Malawian users.</div>
+                    <div class="msofi-toast-body" style="margin-top:6px;">A friendly digital assistant designed to help you think, learn, create, and get work done.</div>
                 </div>
                 <button type="button" class="btn-secondary" data-action="close">Close</button>
             </div>
+            <img class="msofi-about-art" src="../assets/Icon.png?v=2026.1.9" alt="Msofi AI's official character and logo">
             <div style="display:flex; flex-direction:column; gap:12px; color:#000;">
                 <p style="margin:0; font-size:14px; line-height:1.6;">The experience is designed to stay simple, fast, and dependable while keeping your conversations and uploaded files centered around the current workspace.</p>
                 <div style="border:1px solid rgba(0,0,0,0.14); border-radius:10px; padding:12px; background:#ffffff;">
@@ -178,118 +179,60 @@ function showFeedback({ title, body, tone = 'info', duration = 2600 }) {
     }, duration);
 }
 
-function normalizeSharedDriveDownloadUrl(url) {
-    const normalized = String(url || '').trim();
-    if (!normalized) return normalized;
-
-    const driveFileMatch = normalized.match(/^https?:\/\/(?:www\.)?drive\.google\.com\/file\/d\/([^/]+)(?:\/.*)?(?:\?.*)?$/i);
-    if (driveFileMatch) {
-        return `https://drive.google.com/uc?export=download&id=${driveFileMatch[1]}`;
-    }
-
-    const openIdMatch = normalized.match(/^https?:\/\/(?:www\.)?drive\.google\.com\/open\?id=([^&]+)/i);
-    if (openIdMatch) {
-        return `https://drive.google.com/uc?export=download&id=${openIdMatch[1]}`;
-    }
-
-    try {
-        const parsed = new URL(normalized);
-        if (/drive\.google\.com$/i.test(parsed.hostname) && parsed.searchParams.has('id')) {
-            return `https://drive.google.com/uc?export=download&id=${parsed.searchParams.get('id')}`;
-        }
-    } catch (err) {
-        console.warn('Unable to normalize Google Drive URL:', err?.message || err);
-    }
-
-    return normalized;
-}
-
-function getFilenameFromUrl(url, fallbackName = '') {
-    const trimmed = String(fallbackName || '').trim();
-    try {
-        const parsed = new URL(url);
-        const pathSegment = parsed.pathname.split('/').filter(Boolean).pop() || '';
-        if (pathSegment && pathSegment.includes('.')) {
-            return decodeURIComponent(pathSegment);
-        }
-
-        if (trimmed) {
-            const extMatch = url.match(/\.([a-z0-9]{2,6})(?:[\?#]|$)/i);
-            return extMatch ? `${trimmed}.${extMatch[1]}` : trimmed;
-        }
-    } catch (err) {
-        console.warn('Unable to derive filename from URL:', err?.message || err);
-    }
-
-    return trimmed || 'download';
-}
-
-function triggerDirectFileDownload(url, filename) {
-    const link = document.createElement('a');
-    link.style.display = 'none';
-    link.href = url;
-    if (filename) {
-        link.download = filename;
-    }
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-}
-
-function showDownloadToast({ title, body, tone = 'info', actionLabel, onAction, duration = 5000 }) {
-    const layer = document.getElementById('msofi-feedback-layer');
-    if (!layer) return;
-
-    const toast = document.createElement('div');
-    toast.className = 'msofi-toast';
-    toast.dataset.tone = tone;
-    toast.innerHTML = `
-        <div class="msofi-toast-icon">${tone === 'success' ? '✓' : tone === 'error' ? '!' : tone === 'warning' ? '!' : 'i'}</div>
-        <div style="flex:1; display:flex; flex-direction:column; gap:8px;">
-            <div>
-                <div class="msofi-toast-title">${escapeHtml(title || 'Notice')}</div>
-                <div class="msofi-toast-body">${escapeHtml(body || '')}</div>
-            </div>
-            ${actionLabel ? `<button type="button" class="msofi-download-retry-btn" style="border:1px solid #000; background:#000; color:#fff; padding:8px 10px; border-radius:10px; font-size:12px; font-weight:700; cursor:pointer; width:fit-content;">${escapeHtml(actionLabel)}</button>` : ''}
-        </div>
-    `;
-
-    layer.appendChild(toast);
-
-    if (actionLabel) {
-        const button = toast.querySelector('.msofi-download-retry-btn');
-        button?.addEventListener('click', () => {
-            toast.remove();
-            onAction?.();
-        });
-    }
-
-    if (!actionLabel && duration > 0) {
-        window.setTimeout(() => toast.remove(), duration);
-    }
-}
-
-async function handleBookDownload(url, suggestedName = '') {
-    if (!url) {
-        showFeedback({ title: 'Download unavailable', body: 'No valid download URL was provided.', tone: 'error' });
+async function handleIndexedDocumentAction(documentId, suggestedName = '', action = 'download') {
+    if (!documentId) {
+        showFeedback({ title: 'Document unavailable', body: 'This library item has no indexed document reference.', tone: 'error' });
         return;
     }
 
-    const normalizedUrl = normalizeSharedDriveDownloadUrl(url);
-    const filename = getFilenameFromUrl(normalizedUrl, suggestedName);
+    const previewWindow = action === 'preview' ? window.open('about:blank', '_blank') : null;
+    if (action === 'preview' && !previewWindow) {
+        showFeedback({ title: 'Preview blocked', body: 'Allow pop-ups for this site to preview the document.', tone: 'warning' });
+        return;
+    }
+    if (previewWindow) previewWindow.opener = null;
 
     try {
-        triggerDirectFileDownload(normalizedUrl, filename);
-        showFeedback({ title: 'Download started...', body: 'Your download will begin automatically.', tone: 'success' });
-    } catch (err) {
-        console.warn('Msofi AI download failed:', err?.message || err);
-        showDownloadToast({
-            title: 'Your browser blocked the automatic download.',
-            body: 'Click Retry Download to try again.',
-            tone: 'warning',
-            actionLabel: 'Retry Download',
-            onAction: () => handleBookDownload(url, suggestedName),
-            duration: 10000
+        const { data, error } = await supabase.functions.invoke('msofi-library', {
+            body: {
+                action: 'document',
+                document_id: documentId,
+                download: action !== 'preview'
+            }
+        });
+        if (error) throw new Error(error.message || 'The document could not be retrieved.');
+        if (!(data instanceof Blob)) {
+            const detail = data?.error || 'The document service returned an invalid file response.';
+            throw new Error(detail);
+        }
+
+        const objectUrl = URL.createObjectURL(data);
+        if (previewWindow) {
+            previewWindow.location.replace(objectUrl);
+            window.setTimeout(() => URL.revokeObjectURL(objectUrl), 120_000);
+        } else {
+            const link = document.createElement('a');
+            link.href = objectUrl;
+            const extension = data.type === 'application/pdf' ? '.pdf' : data.type === 'text/csv' ? '.csv' : '';
+            const baseName = String(suggestedName || 'Msofi-library-document').replace(/[\\/:*?"<>|\r\n]/g, '_').slice(0, 160);
+            link.download = baseName.toLowerCase().endsWith(extension) ? baseName : `${baseName}${extension}`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+        }
+        showFeedback({
+            title: action === 'preview' ? 'Document preview opened' : 'Download started',
+            body: '',
+            tone: 'success'
+        });
+    } catch (error) {
+        previewWindow?.close();
+        console.error('Msofi library document action failed:', error?.message || error);
+        showFeedback({
+            title: action === 'preview' ? 'Preview unavailable' : 'Download unavailable',
+            body: error?.message || 'You may not have permission to access this document.',
+            tone: 'error'
         });
     }
 }
@@ -334,18 +277,25 @@ function buildProfilePayload(payload = {}, existingProfile = userProfile || {}, 
         nextPayload.updated_at = payload.updated_at;
     }
 
+    const resolveField = (field, fallback) => Object.prototype.hasOwnProperty.call(nextPayload, field)
+        ? nextPayload[field]
+        : fallback;
+
     const finalPayload = {
-        full_name: nextPayload.full_name ?? fallbackProfile.full_name ?? '',
-        username: nextPayload.username ?? fallbackProfile.username ?? '',
-        email: nextPayload.email ?? fallbackProfile.email ?? null,
-        phone: nextPayload.phone ?? fallbackProfile.phone ?? null,
-        bio: nextPayload.bio ?? fallbackProfile.bio ?? null,
-        district: nextPayload.district ?? fallbackProfile.district ?? null,
-        occupation: nextPayload.occupation ?? fallbackProfile.occupation ?? null,
-        education: nextPayload.education ?? fallbackProfile.education ?? null,
-        profile_photo: nextPayload.profile_photo ?? fallbackProfile.profile_photo ?? null,
+        full_name: resolveField('full_name', fallbackProfile.full_name || ''),
+        username: resolveField('username', fallbackProfile.username || ''),
+        phone: resolveField('phone', fallbackProfile.phone),
+        bio: resolveField('bio', fallbackProfile.bio),
+        district: resolveField('district', fallbackProfile.district),
+        occupation: resolveField('occupation', fallbackProfile.occupation),
+        education: resolveField('education', fallbackProfile.education),
+        profile_photo: resolveField('profile_photo', fallbackProfile.profile_photo),
         updated_at: nextPayload.updated_at || new Date().toISOString()
     };
+
+    if (Object.prototype.hasOwnProperty.call(nextPayload, 'email')) {
+        finalPayload.email = nextPayload.email;
+    }
 
     return finalPayload;
 }
@@ -355,20 +305,20 @@ async function upsertProfileRecord(payload, userId = currentUser?.id) {
 
     const existingProfileResponse = await supabase
         .from('profiles')
-        .select('id, role, full_name, username, bio, district, occupation, education, profile_photo, email, phone')
+        .select('id, role, full_name, username, bio, district, occupation, education, profile_photo, email, phone, created_at')
         .eq('id', userId)
         .maybeSingle();
 
-    const existingProfile = existingProfileResponse.error && existingProfileResponse.error.code !== 'PGRST116'
-        ? null
-        : existingProfileResponse.data || null;
+    if (existingProfileResponse.error) throw existingProfileResponse.error;
+    if (!existingProfileResponse.data) throw new Error('Your account profile could not be found.');
 
-    const safePayload = buildProfilePayload(payload, existingProfile || userProfile || {}, currentUser);
+    const safePayload = buildProfilePayload(payload, existingProfileResponse.data, currentUser);
 
     const { data, error } = await supabase
         .from('profiles')
-        .upsert([{ id: userId, ...safePayload }], { onConflict: 'id', ignoreDuplicates: false })
-        .select('id, role, full_name, username, bio, district, occupation, education, profile_photo, email, phone')
+        .update(safePayload)
+        .eq('id', userId)
+        .select('id, role, full_name, username, bio, district, occupation, education, profile_photo, email, phone, created_at')
         .single();
 
     if (error) throw error;
@@ -440,6 +390,25 @@ function openProfileModal(mode = 'overview') {
     const education = userProfile?.education || '';
     const phone = userProfile?.phone || '';
     const email = currentUser?.email || userProfile?.email || '';
+    const createdAtValue = userProfile?.created_at || currentUser?.created_at;
+    const createdAtDate = createdAtValue ? new Date(createdAtValue) : null;
+    const createdAt = createdAtDate && !Number.isNaN(createdAtDate.getTime())
+        ? createdAtDate.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
+        : 'Unavailable';
+    const defaultPhoto = '../assets/Icon.png?v=2';
+    let pendingPhotoFile = null;
+    let removePhotoOnSave = false;
+    let previewObjectUrl = null;
+
+    const releasePreviewUrl = () => {
+        if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+        previewObjectUrl = null;
+    };
+
+    const closeProfileModal = () => {
+        releasePreviewUrl();
+        hideModalOverlay('Profile modal closed by user', 'openProfileModal');
+    };
 
     overlay.innerHTML = `
         <div class="msofi-modal-card">
@@ -452,29 +421,37 @@ function openProfileModal(mode = 'overview') {
             </div>
             <div class="msofi-account-card" style="margin-bottom:12px;">
                 <div class="msofi-account-actions-inline" style="margin-bottom:10px; align-items:center;">
-                    <img class="msofi-account-photo-preview" src="${profilePhoto || '../assets/Icon.png?v=2'}" alt="Profile preview">
+                    <img class="msofi-account-photo-preview" src="${escapeHtml(profilePhoto || defaultPhoto)}" alt="Profile picture preview">
                     <div style="flex:1; min-width:140px;">
                         <p><strong>${escapeHtml(fullName)}</strong></p>
                         <p>${escapeHtml(username ? `@${username}` : '')}</p>
                         <p>${escapeHtml(bio || 'Share a short bio to personalize your account.')}</p>
+                        <p id="msofi-profile-photo-status" role="status" aria-live="polite">Changes to your photo apply when you save.</p>
                     </div>
                 </div>
                 <div class="msofi-account-actions-inline">
                     <button type="button" class="btn-primary" data-action="upload-photo-modal">Upload Photo</button>
                     <button type="button" class="btn-secondary" data-action="remove-photo-modal">Remove Photo</button>
                 </div>
+                <input type="file" id="msofi-profile-photo-modal-input" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden>
             </div>
             <div class="msofi-account-card">
                 <h4>Account Details</h4>
                 <form class="msofi-account-form" id="msofi-profile-modal-form">
+                    <div id="msofi-profile-save-error" class="msofi-profile-save-error" role="alert" hidden></div>
                     <label>Full name<input id="msofi-profile-modal-fullname" value="${escapeHtml(fullName)}" required></label>
                     <label>Username<input id="msofi-profile-modal-username" value="${escapeHtml(username)}" required></label>
-                    <label>Email<input id="msofi-profile-modal-email" value="${escapeHtml(email)}" type="email"></label>
+                    <label>Email<input id="msofi-profile-modal-email" value="${escapeHtml(email)}" type="email" autocomplete="email" required></label>
                     <label>Phone<input id="msofi-profile-modal-phone" value="${escapeHtml(phone)}" inputmode="tel"></label>
                     <label>Bio<textarea id="msofi-profile-modal-bio">${escapeHtml(bio)}</textarea></label>
                     <label>District<input id="msofi-profile-modal-district" value="${escapeHtml(district)}"></label>
                     <label>Occupation<input id="msofi-profile-modal-occupation" value="${escapeHtml(occupation)}"></label>
                     <label>Education<input id="msofi-profile-modal-education" value="${escapeHtml(education)}"></label>
+                    <p class="msofi-account-created">Account created ${escapeHtml(createdAt)}</p>
+                    <div class="msofi-account-actions-inline">
+                        <a class="btn-secondary" href="../pages/forgot-password.html?next=%2Fpages%2Fmsofi-ai.html">Password and security</a>
+                        <button type="button" class="btn-secondary" data-action="sign-out">Sign out</button>
+                    </div>
                     <div class="msofi-account-actions-inline">
                         <button type="submit" class="btn-primary" data-action="save-profile">Save Changes</button>
                         <button type="button" class="btn-secondary" data-action="close-modal">Cancel</button>
@@ -489,99 +466,76 @@ function openProfileModal(mode = 'overview') {
         const saveButton = form?.querySelector('[data-action="save-profile"]');
         const uploadButton = overlay.querySelector('[data-action="upload-photo-modal"]');
         const removeButton = overlay.querySelector('[data-action="remove-photo-modal"]');
+        const signOutButton = overlay.querySelector('[data-action="sign-out"]');
         if (saveButton) {
             saveButton.disabled = busy;
-            saveButton.textContent = busy ? 'Saving…' : 'Save Changes';
+            saveButton.textContent = busy ? 'Saving...' : 'Save Changes';
         }
-        if (uploadButton) uploadButton.disabled = busy || profilePhotoUploadInFlight;
-        if (removeButton) removeButton.disabled = busy || profilePhotoUploadInFlight;
+        if (uploadButton) uploadButton.disabled = busy;
+        if (removeButton) removeButton.disabled = busy;
+        if (signOutButton) signOutButton.disabled = busy;
     };
 
-    overlay.querySelector('[data-action="close-modal"]')?.addEventListener('click', () => {
-        hideModalOverlay('Profile modal closed by user', 'openProfileModal');
+    overlay.querySelectorAll('[data-action="close-modal"]').forEach((button) => {
+        button.addEventListener('click', closeProfileModal);
+    });
+    overlay.addEventListener('click', (event) => {
+        if (event.target === overlay) closeProfileModal();
     });
 
-    const fileInput = document.getElementById('msofi-profile-photo-uploader');
+    const fileInput = overlay.querySelector('#msofi-profile-photo-modal-input');
     if (fileInput) {
-        fileInput.onchange = async (event) => {
+        fileInput.addEventListener('change', (event) => {
             const [file] = event.target.files || [];
             if (!file) return;
-            if (profilePhotoUploadInFlight || profileSaveInFlight) return;
-
-            try {
-                const validation = validateFile(file, 'avatar');
-                if (!validation.valid) {
-                    showProfileStatusModal({ title: 'Photo upload failed', body: validation.error || 'Please choose a different image.', tone: 'error' });
-                    return;
-                }
-
-                profilePhotoUploadInFlight = true;
-                setBusyState(true);
-                const uploadedUrl = await storageAPI.uploadFile(file, 'avatars', 'avatar');
-
-                const previousPhotoUrl = userProfile?.profile_photo || '';
-                const previousPhotoMatch = previousPhotoUrl.match(/\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/);
-                if (previousPhotoMatch?.[1] && previousPhotoMatch?.[2]) {
-                    try {
-                        await supabase.storage.from(previousPhotoMatch[1]).remove([decodeURIComponent(previousPhotoMatch[2])]);
-                    } catch (err) {
-                        console.warn('Unable to remove previous profile photo:', err?.message || err);
-                    }
-                }
-
-                const nextProfile = {
-                    ...(userProfile || {}),
-                    profile_photo: uploadedUrl,
-                    updated_at: new Date().toISOString()
-                };
-                userProfile = nextProfile;
-                currentUser = currentUser ? { ...currentUser, user_metadata: { ...(currentUser.user_metadata || {}), profile_photo: uploadedUrl } } : currentUser;
-                await upsertProfileRecord({ profile_photo: uploadedUrl, updated_at: new Date().toISOString() }, currentUser?.id);
-                await loadUserProfile();
-                refreshProfileUI();
-                hideModalOverlay('Profile photo updated', 'openProfileModal');
-                showProfileStatusModal({ title: 'Photo updated', body: 'Your profile picture is now live across Msofi AI.', tone: 'success' });
-            } catch (err) {
-                showProfileStatusModal({ title: 'Photo upload failed', body: err?.message || 'Please try again.', tone: 'error' });
-            } finally {
-                profilePhotoUploadInFlight = false;
-                setBusyState(false);
+            if (profileSaveInFlight) {
                 event.target.value = '';
+                return;
             }
-        };
+
+            const validation = validateFile(file, 'avatar');
+            if (!validation.valid) {
+                overlay.querySelector('#msofi-profile-photo-status').textContent = validation.error || 'Please choose a different image.';
+                event.target.value = '';
+                return;
+            }
+
+            releasePreviewUrl();
+            pendingPhotoFile = file;
+            removePhotoOnSave = false;
+            previewObjectUrl = URL.createObjectURL(file);
+            overlay.querySelector('.msofi-account-photo-preview').src = previewObjectUrl;
+            overlay.querySelector('#msofi-profile-photo-status').textContent = 'Photo preview ready. Save changes to apply it.';
+            event.target.value = '';
+        });
     }
 
     overlay.querySelector('[data-action="upload-photo-modal"]')?.addEventListener('click', () => {
         fileInput?.click();
     });
 
-    overlay.querySelector('[data-action="remove-photo-modal"]')?.addEventListener('click', async () => {
-        if (profilePhotoUploadInFlight || profileSaveInFlight) return;
-        try {
-            profileSaveInFlight = true;
-            setBusyState(true);
-            const userId = currentUser?.id;
-            if (!userId) throw new Error('You must be signed in to remove your photo.');
+    overlay.querySelector('[data-action="remove-photo-modal"]')?.addEventListener('click', () => {
+        if (profileSaveInFlight) return;
+        releasePreviewUrl();
+        pendingPhotoFile = null;
+        removePhotoOnSave = true;
+        overlay.querySelector('.msofi-account-photo-preview').src = defaultPhoto;
+        overlay.querySelector('#msofi-profile-photo-status').textContent = 'Photo removal selected. Save changes to apply it.';
+    });
 
-            await upsertProfileRecord({ profile_photo: null, updated_at: new Date().toISOString() }, userId);
-            userProfile = { ...(userProfile || {}), profile_photo: null, updated_at: new Date().toISOString() };
-            currentUser = currentUser ? { ...currentUser, user_metadata: { ...(currentUser.user_metadata || {}), profile_photo: null } } : currentUser;
-            await loadUserProfile();
-            refreshProfileUI();
-            hideModalOverlay('Profile photo removed', 'openProfileModal');
-            showProfileStatusModal({ title: 'Photo removed', body: 'Your profile picture has been removed.', tone: 'success' });
-        } catch (err) {
-            showProfileStatusModal({ title: 'Unable to remove photo', body: err.message || 'Please try again.', tone: 'error' });
-        } finally {
-            profileSaveInFlight = false;
-            setBusyState(false);
+    overlay.querySelector('[data-action="sign-out"]')?.addEventListener('click', async () => {
+        try {
+            await authAPI.signOut();
+            window.location.replace('../index.html');
+        } catch (error) {
+            showProfileStatusModal({ title: 'Unable to sign out', body: error.message || 'Please try again.', tone: 'error' });
         }
     });
 
     const form = document.getElementById('msofi-profile-modal-form');
     form?.addEventListener('submit', async (event) => {
         event.preventDefault();
-        if (profileSaveInFlight || profilePhotoUploadInFlight) return;
+        if (profileSaveInFlight) return;
 
         const nextFullName = document.getElementById('msofi-profile-modal-fullname').value.trim();
         const nextUsername = document.getElementById('msofi-profile-modal-username').value.trim();
@@ -591,29 +545,41 @@ function openProfileModal(mode = 'overview') {
         const nextDistrict = document.getElementById('msofi-profile-modal-district').value.trim();
         const nextOccupation = document.getElementById('msofi-profile-modal-occupation').value.trim();
         const nextEducation = document.getElementById('msofi-profile-modal-education').value.trim();
+        const errorMessage = overlay.querySelector('#msofi-profile-save-error');
+        errorMessage.hidden = true;
 
         if (!nextFullName || !nextUsername) {
-            showProfileStatusModal({ title: 'Profile update required', body: 'Full name and username are required.', tone: 'warning' });
+            errorMessage.textContent = 'Full name and username are required.';
+            errorMessage.hidden = false;
             return;
         }
 
-        if (nextEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
-            showProfileStatusModal({ title: 'Email invalid', body: 'Please enter a valid email address before saving.', tone: 'warning' });
+        if (!nextEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+            errorMessage.textContent = 'Please enter a valid email address before saving.';
+            errorMessage.hidden = false;
             return;
         }
 
+        let uploadedPhoto = null;
+        let emailConfirmationPending = false;
+        let previousPhotoCleanupFailed = false;
+        const previousPhotoUrl = userProfile?.profile_photo || '';
         try {
             profileSaveInFlight = true;
             setBusyState(true);
-            if (nextEmail && nextEmail !== (userProfile?.email || currentUser?.email || '')) {
-                const { error: authError } = await supabase.auth.updateUser({ email: nextEmail });
+            if (nextEmail !== (currentUser?.email || userProfile?.email || '')) {
+                const { data: authData, error: authError } = await supabase.auth.updateUser(
+                    { email: nextEmail },
+                    { emailRedirectTo: new URL('/pages/msofi-ai.html', window.location.origin).toString() }
+                );
                 if (authError) throw authError;
+                emailConfirmationPending = (authData?.user?.email || currentUser?.email || '').toLowerCase() !== nextEmail.toLowerCase();
+                if (currentUser && authData?.user) currentUser = { ...currentUser, ...authData.user };
             }
 
             const payload = {
                 full_name: nextFullName,
                 username: nextUsername,
-                email: nextEmail || (userProfile?.email || currentUser?.email || null),
                 phone: nextPhone || null,
                 bio: nextBio || null,
                 district: nextDistrict || null,
@@ -622,27 +588,78 @@ function openProfileModal(mode = 'overview') {
                 updated_at: new Date().toISOString()
             };
 
-            const updatedProfile = await upsertProfileRecord(payload, currentUser?.id);
+            if (pendingPhotoFile) {
+                uploadedPhoto = await storageAPI.uploadFile(pendingPhotoFile, 'avatars', 'avatar', { fullResponse: true });
+                payload.profile_photo = uploadedPhoto.publicUrl;
+            } else if (removePhotoOnSave) {
+                payload.profile_photo = null;
+            }
 
-            const nextUserProfile = {
-                ...(userProfile || {}),
-                ...updatedProfile,
-                profile_photo: updatedProfile?.profile_photo || userProfile?.profile_photo || null,
-                phone: updatedProfile?.phone || userProfile?.phone || null
-            };
-            userProfile = nextUserProfile;
-            currentUser = currentUser ? { ...currentUser, email: nextEmail || currentUser.email, user_metadata: { ...(currentUser.user_metadata || {}), full_name: nextFullName, username: nextUsername, profile_photo: nextUserProfile.profile_photo || currentUser.user_metadata?.profile_photo } } : currentUser;
-            await loadUserProfile();
+            const updatedProfile = await upsertProfileRecord(payload, currentUser?.id);
+            userProfile = { ...(userProfile || {}), ...updatedProfile };
+            if (currentUser) {
+                currentUser = {
+                    ...currentUser,
+                    user_metadata: {
+                        ...(currentUser.user_metadata || {}),
+                        full_name: nextFullName,
+                        username: nextUsername,
+                        profile_photo: updatedProfile.profile_photo
+                    }
+                };
+            }
+
+            if ((pendingPhotoFile || removePhotoOnSave) && previousPhotoUrl && previousPhotoUrl !== updatedProfile.profile_photo) {
+                const previousPhotoPath = getOwnedAvatarPath(previousPhotoUrl, currentUser?.id);
+                if (previousPhotoPath) {
+                    const { error: removeError } = await supabase.storage.from('avatars').remove([previousPhotoPath]);
+                    if (removeError) {
+                        previousPhotoCleanupFailed = true;
+                        console.error('Unable to remove previous profile photo:', removeError);
+                    }
+                }
+            }
+
             refreshProfileUI();
+            releasePreviewUrl();
             hideModalOverlay('Profile updated successfully', 'openProfileModal');
-            showProfileStatusModal({ title: 'Profile saved', body: 'Your account details are now updated everywhere in Msofi AI.', tone: 'success' });
+            showProfileStatusModal({
+                title: 'Profile saved',
+                body: [
+                    emailConfirmationPending
+                        ? 'Your profile is updated. Confirm the email change using the message sent to your new address.'
+                        : 'Your account details are now updated everywhere in Msofi AI.',
+                    previousPhotoCleanupFailed ? 'Your old photo could not be deleted from storage; contact support if it remains accessible.' : ''
+                ].filter(Boolean).join(' '),
+                tone: 'success'
+            });
         } catch (err) {
-            showProfileStatusModal({ title: 'Unable to save changes', body: err.message || 'Please try again.', tone: 'error', showCancel: true, cancelLabel: 'Dismiss', onConfirm: () => { openProfileModal('overview'); } });
+            if (uploadedPhoto?.path) {
+                const { error: cleanupError } = await supabase.storage.from(uploadedPhoto.bucket).remove([uploadedPhoto.path]);
+                if (cleanupError) console.error('Unable to clean up an unused profile photo:', cleanupError);
+            }
+            errorMessage.textContent = err.message || 'Unable to save your profile. Please try again.';
+            errorMessage.hidden = false;
         } finally {
             profileSaveInFlight = false;
             setBusyState(false);
         }
     });
+}
+
+function getOwnedAvatarPath(publicUrl, userId) {
+    if (!publicUrl || !userId) return null;
+    try {
+        const url = new URL(publicUrl, window.location.href);
+        const marker = '/storage/v1/object/public/avatars/';
+        const markerIndex = url.pathname.indexOf(marker);
+        if (markerIndex === -1) return null;
+        const path = decodeURIComponent(url.pathname.slice(markerIndex + marker.length));
+        if (path.split('/')[0] !== userId || path.split('/').includes('..')) return null;
+        return path;
+    } catch (error) {
+        return null;
+    }
 }
 
 function createConversationId() {
@@ -681,12 +698,13 @@ function parseConversationMetadata(modelValue) {
     return {};
 }
 
-function buildConversationMetadata(conversationId, title, pinned, updatedAt) {
+function buildConversationMetadata(conversationId, title, pinned, updatedAt, libraryDocumentId = null) {
     return JSON.stringify({
         conversation_id: conversationId,
         conversation_title: title,
         pinned: Boolean(pinned),
-        updated_at: updatedAt
+        updated_at: updatedAt,
+        library_document_id: libraryDocumentId || null
     });
 }
 
@@ -753,6 +771,9 @@ function setActiveConversation(conversationId) {
 
     activeConversationId = conversation.id;
     persistedConversationTurns = (conversation.messages || []).map((entry) => ({ ...entry }));
+    activeLibraryDocumentId = conversation.messages?.[conversation.messages.length - 1]?.library_document_id || null;
+    pendingLibraryResults = null;
+    pendingLibraryQuery = null;
     renderPersistedConversationHistory();
     renderConversationHistoryList();
 }
@@ -766,7 +787,7 @@ function updateConversationTitle(conversationId, title) {
     renderConversationHistoryList();
 }
 
-function addMessageToConversation(conversationId, prompt, response, rowId, createdAt) {
+function addMessageToConversation(conversationId, prompt, response, rowId, createdAt, libraryDocumentId = activeLibraryDocumentId) {
     const conversation = getConversationById(conversationId) || createConversationRecord(conversationId, 'New Conversation', createdAt || new Date().toISOString());
     if (!conversationHistory.some((entry) => entry.id === conversationId)) {
         conversationHistory = [conversation, ...conversationHistory];
@@ -776,7 +797,8 @@ function addMessageToConversation(conversationId, prompt, response, rowId, creat
         id: rowId || `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         prompt: String(prompt || '').trim(),
         response: String(response || '').trim(),
-        created_at: createdAt || new Date().toISOString()
+        created_at: createdAt || new Date().toISOString(),
+        library_document_id: libraryDocumentId || null
     };
 
     const existingMessage = conversation.messages.find((entry) => entry.id === message.id);
@@ -875,7 +897,8 @@ async function persistConversationMetadata(conversationId, title, pinned = false
     const updatedAt = new Date().toISOString();
     conversation.updated_at = updatedAt;
 
-    const metadata = buildConversationMetadata(conversationId, title || 'New Conversation', pinned, updatedAt);
+    const libraryDocumentId = conversation.messages?.[conversation.messages.length - 1]?.library_document_id || null;
+    const metadata = buildConversationMetadata(conversationId, title || 'New Conversation', pinned, updatedAt, libraryDocumentId);
     const messageIds = (conversation.messages || []).map((entry) => entry.id).filter(Boolean);
 
     if (!messageIds.length) return;
@@ -919,9 +942,11 @@ async function deleteCurrentConversation() {
         const nextConversation = [...remainingConversations].sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0))[0];
         activeConversationId = nextConversation?.id || null;
         persistedConversationTurns = (nextConversation?.messages || []).map((entry) => ({ ...entry }));
+        activeLibraryDocumentId = nextConversation?.messages?.[nextConversation.messages.length - 1]?.library_document_id || null;
         renderPersistedConversationHistory();
     } else {
         activeConversationId = null;
+        activeLibraryDocumentId = null;
         persistedConversationTurns = [];
         showConversationWelcomeCard();
     }
@@ -956,15 +981,26 @@ function setupAuthStateListener() {
             currentUser = null;
             conversationHistory = [];
             activeConversationId = null;
+            activeLibraryDocumentId = null;
+            pendingLibraryResults = null;
+            pendingLibraryQuery = null;
             persistedConversationTurns = [];
             showConversationWelcomeCard();
             renderConversationHistoryList();
+            window.location.replace('../index.html');
             return;
         }
 
         if (session?.user) {
             currentUser = session.user;
             await loadUserProfile();
+            if (event === 'USER_UPDATED' && currentUser.email) {
+                try {
+                    await syncAuthenticatedProfileEmail();
+                } catch (error) {
+                    console.error('Unable to synchronize the confirmed account email:', error);
+                }
+            }
             await fetchOrInitDailyUsage();
             renderLimitTracker();
             await loadPersistedConversationHistory();
@@ -977,19 +1013,25 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     try {
         debugLog('START:', 'loadUserProfile');
-        const session = await authAPI.checkSession(false);
-        currentUser = session?.user || null;
+        const session = await authAPI.checkSession(true);
+        if (!session?.user) return;
+        currentUser = session.user;
         debugLog('SUCCESS:', 'loadUserProfile');
     } catch (err) {
         console.error('FAILED:', 'loadUserProfile', err);
-        console.warn('Msofi AI session check failed:', err?.message || err);
-        currentUser = null;
+        authAPI.redirectToLogin('/pages/msofi-ai.html');
+        return;
     }
 
     try {
         debugLog('START:', 'loadUserProfile');
         await loadUserProfile();
         debugLog('SUCCESS:', 'loadUserProfile');
+        try {
+            await syncAuthenticatedProfileEmail();
+        } catch (err) {
+            console.error('Unable to synchronize the account email:', err);
+        }
     } catch (err) {
         console.error('FAILED:', 'loadUserProfile', err);
         console.warn('Profile bootstrap warning:', err?.message || err);
@@ -1079,6 +1121,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         console.warn('Conversation bootstrap warning:', err?.message || err);
         conversationHistory = [];
         activeConversationId = null;
+        activeLibraryDocumentId = null;
         persistedConversationTurns = [];
         showConversationWelcomeCard();
         renderConversationHistoryList();
@@ -1172,7 +1215,7 @@ async function loadUserProfile() {
         } else {
             const { data, error } = await supabase
                 .from('profiles')
-                .select('role, full_name, username, bio, district, occupation, education, profile_photo, email, phone')
+                .select('role, full_name, username, bio, district, occupation, education, profile_photo, email, phone, created_at')
                 .eq('id', currentUser.id)
                 .maybeSingle();
 
@@ -1213,6 +1256,14 @@ async function loadUserProfile() {
         }
         refreshProfileUI();
     }
+}
+
+async function syncAuthenticatedProfileEmail() {
+    if (!currentUser?.id || !currentUser.email || userProfile?.email === currentUser.email) return;
+
+    const { error } = await supabase.rpc('sync_my_profile_email');
+    if (error) throw error;
+    userProfile = { ...(userProfile || {}), email: currentUser.email };
 }
 
 async function fetchOrInitDailyUsage() {
@@ -1285,10 +1336,10 @@ function showConversationWelcomeCard() {
 
     viewport.innerHTML = `
         <div id="welcome-message-card" style="max-width: 650px; margin: 40px auto 0; text-align: center; animation: fadeIn 0.6s ease;">
-            <img src="../assets/Icon.png?v=2" alt="Msofi AI Icon" style="width: 80px; height: 80px; margin: 0 auto 16px;">
-            <h2 style="font-size: 28px; margin-bottom: 12px; color: #000000;">Meet Msofi AI</h2>
-            <p style="font-size: 14px; color: var(--text-secondary); line-height: 1.6; margin-bottom: 24px;">
-                Msofi is your specialized super intelligence trained to deliver premium academic, business, and operational insights. Explore various utility modes tailored to assist you.
+            <img class="msofi-welcome-art" src="../assets/Icon.png?v=2026.1.9" alt="Msofi AI's friendly digital assistant character">
+            <h2>Meet Msofi AI</h2>
+            <p>
+                Your friendly AI partner for learning, creating, problem-solving, and exploring new ideas. Start a conversation whenever you are ready.
             </p>
         </div>
     `;
@@ -1317,6 +1368,7 @@ async function loadPersistedConversationHistory() {
     if (!currentUser?.id) {
         conversationHistory = [];
         activeConversationId = null;
+        activeLibraryDocumentId = null;
         persistedConversationTurns = [];
         showConversationWelcomeCard();
         renderConversationHistoryList();
@@ -1346,7 +1398,8 @@ async function loadPersistedConversationHistory() {
                 id: row.id,
                 prompt: row.prompt || '',
                 response: row.response || '',
-                created_at: row.created_at
+                created_at: row.created_at,
+                library_document_id: metadata.library_document_id || null
             });
             conversation.updated_at = metadata.updated_at || row.created_at || conversation.updated_at;
             if (conversation.title === 'New Conversation' || conversation.title === 'Conversation') {
@@ -1363,6 +1416,7 @@ async function loadPersistedConversationHistory() {
 
         const activeConversation = getConversationById(activeConversationId);
         persistedConversationTurns = (activeConversation?.messages || []).map((entry) => ({ ...entry }));
+        activeLibraryDocumentId = activeConversation?.messages?.[activeConversation.messages.length - 1]?.library_document_id || null;
         renderPersistedConversationHistory();
         renderConversationHistoryList();
         subscribeToConversationHistory();
@@ -1370,6 +1424,7 @@ async function loadPersistedConversationHistory() {
         console.error('Failed to restore Msofi AI conversation history:', err.message);
         conversationHistory = [];
         activeConversationId = null;
+        activeLibraryDocumentId = null;
         persistedConversationTurns = [];
         renderPersistedConversationHistory();
         renderConversationHistoryList();
@@ -1410,13 +1465,15 @@ function subscribeToConversationHistory() {
                     id: row.id,
                     prompt: row.prompt || '',
                     response: row.response || '',
-                    created_at: row.created_at
+                    created_at: row.created_at,
+                    library_document_id: metadata.library_document_id || null
                 });
                 conversation.updated_at = row.created_at;
                 conversation.title = metadata.conversation_title || conversation.title || generateConversationTitle(row.prompt);
                 conversation.pinned = Boolean(metadata.pinned);
                 if (activeConversationId === conversationId) {
                     persistedConversationTurns = conversation.messages.map((entry) => ({ ...entry }));
+                    activeLibraryDocumentId = metadata.library_document_id || null;
                     renderPersistedConversationHistory();
                 }
                 renderConversationHistoryList();
@@ -1440,6 +1497,7 @@ function subscribeToConversationHistory() {
                 existingMessage.prompt = row.prompt || existingMessage.prompt;
                 existingMessage.response = row.response || existingMessage.response;
                 existingMessage.created_at = row.created_at || existingMessage.created_at;
+                existingMessage.library_document_id = metadata.library_document_id || null;
             }
             conversation.title = metadata.conversation_title || conversation.title || generateConversationTitle(row.prompt || '');
             conversation.pinned = Boolean(metadata.pinned);
@@ -1449,7 +1507,7 @@ function subscribeToConversationHistory() {
         .subscribe();
 }
 
-async function persistCurrentConversationTurn(prompt, response) {
+async function persistCurrentConversationTurn(prompt, response, libraryDocumentId = activeLibraryDocumentId) {
     if (!currentUser?.id) return;
 
     const normalizedPrompt = String(prompt || '').trim();
@@ -1465,7 +1523,13 @@ async function persistCurrentConversationTurn(prompt, response) {
     }
 
     try {
-        const metadata = buildConversationMetadata(conversationId, getConversationById(conversationId)?.title || generateConversationTitle(normalizedPrompt), getConversationById(conversationId)?.pinned || false, new Date().toISOString());
+        const metadata = buildConversationMetadata(
+            conversationId,
+            getConversationById(conversationId)?.title || generateConversationTitle(normalizedPrompt),
+            getConversationById(conversationId)?.pinned || false,
+            new Date().toISOString(),
+            libraryDocumentId
+        );
         const { data, error } = await supabase
             .from('ai_chat_history')
             .insert({
@@ -1479,7 +1543,7 @@ async function persistCurrentConversationTurn(prompt, response) {
 
         if (error) throw error;
 
-        addMessageToConversation(conversationId, normalizedPrompt || 'Uploaded attachment', normalizedResponse || 'No response captured', data?.id, data?.created_at);
+        addMessageToConversation(conversationId, normalizedPrompt || 'Uploaded attachment', normalizedResponse || 'No response captured', data?.id, data?.created_at, libraryDocumentId);
     } catch (err) {
         console.warn('Unable to persist Msofi AI conversation history:', err?.message || err);
     }
@@ -1517,10 +1581,19 @@ async function incrementUsage(field) {
 function setupModeSwitcher() {
     const select = document.getElementById('ai-mode-select');
     if (!select) return;
+    const modeLabel = document.querySelector('#msofi-mode-toggle span:first-child');
+    const imageModeButton = document.getElementById('composer-image-mode-btn');
 
     select.addEventListener('change', () => {
         const mode = select.value;
         const banner = document.getElementById('ai-disclaimer-banner');
+        const selectedOption = select.selectedOptions[0];
+        if (modeLabel && selectedOption) modeLabel.textContent = selectedOption.textContent;
+        if (imageModeButton) {
+            const isImageMode = mode === 'image';
+            imageModeButton.setAttribute('aria-pressed', String(isImageMode));
+            imageModeButton.setAttribute('aria-label', isImageMode ? 'Image generation mode selected' : 'Switch to image generation mode');
+        }
 
         if (!banner) return;
 
@@ -1541,6 +1614,8 @@ function setupModeSwitcher() {
             `;
         }
     });
+
+    select.dispatchEvent(new Event('change'));
 }
 
 window.changeAIMode = () => {
@@ -1760,11 +1835,10 @@ function setupTopbarControls() {
             }
             if (action === 'signout') {
                 try {
-                    console.warn('[msofi] signing out and redirecting to login', { currentPath: window.location.pathname });
                     await authAPI.signOut();
                     currentUser = null;
                     userProfile = null;
-                    window.location.href = '../pages/login.html';
+                    window.location.replace('../index.html');
                 } catch (err) {
                     console.error('Failed to sign out:', err?.message || err);
                 }
@@ -1887,6 +1961,9 @@ function setupChatLifecycle() {
         newChatBtn.addEventListener('click', () => {
             const nextConversationId = createConversationId();
             activeConversationId = nextConversationId;
+            activeLibraryDocumentId = null;
+            pendingLibraryResults = null;
+            pendingLibraryQuery = null;
             const newConversation = createConversationRecord(nextConversationId, 'New Conversation');
             conversationHistory = [newConversation, ...conversationHistory.filter((entry) => entry.id !== nextConversationId)];
             persistedConversationTurns = [];
@@ -1901,6 +1978,9 @@ function setupChatLifecycle() {
                 const viewport = document.getElementById('messages-viewport');
                 viewport.innerHTML = '<p style="text-align:center; font-size:14px; color:var(--text-muted); margin-top:40px;">Workspace memory successfully cleared.</p>';
                 activeConversationId = null;
+                activeLibraryDocumentId = null;
+                pendingLibraryResults = null;
+                pendingLibraryQuery = null;
                 persistedConversationTurns = [];
                 showConversationWelcomeCard();
                 return;
@@ -1919,6 +1999,9 @@ function setupChatLifecycle() {
                     }
 
                     activeConversationId = null;
+                    activeLibraryDocumentId = null;
+                    pendingLibraryResults = null;
+                    pendingLibraryQuery = null;
                     persistedConversationTurns = [];
                     showConversationWelcomeCard();
                     renderConversationHistoryList();
@@ -1952,6 +2035,21 @@ function setupSidebarNavigation() {
             }
         });
     }
+
+    document.getElementById('composer-search-btn')?.addEventListener('click', () => {
+        const historySection = document.getElementById('conversation-history-section');
+        historySection?.removeAttribute('hidden');
+        if (window.innerWidth <= 1024 && !sidebar?.classList.contains('mobile-open')) {
+            document.getElementById('msofi-sidebar-toggle-btn')?.click();
+        }
+        openConversationSearchPanel();
+    });
+
+    document.getElementById('composer-image-mode-btn')?.addEventListener('click', () => {
+        if (!modeSelect) return;
+        modeSelect.value = 'image';
+        window.changeAIMode();
+    });
 
     const searchButton = document.querySelector('.msofi-sidebar-search');
     searchButton?.addEventListener('click', () => {
@@ -2357,126 +2455,92 @@ function setupVoiceInput() {
 // ==========================================
 // 7. MESSAGE CONTEXT PACKAGING & API DISPATCH
 // ==========================================
-function getLibraryField(item, keys) {
-    for (const key of keys) {
-        const value = item?.[key];
-        if (typeof value === 'string' && value.trim()) return value.trim();
-        if (value && typeof value === 'number') return String(value);
+function librarySectionLabel(item) {
+    if (Number.isInteger(Number(item?.page_number)) && Number(item.page_number) > 0) {
+        return `Page ${Number(item.page_number)}`;
     }
-    return '';
+    return Number(item?.section_number) > 0 ? `Section ${Number(item.section_number)}` : 'Document content';
 }
 
-async function renderPdfPreviewImage(pdfUrl) {
-    if (!pdfUrl) return '';
-
-    const normalizedUrl = String(pdfUrl || '').trim();
-    if (!normalizedUrl) return '';
-
-    const isDrivePdf = /drive\.google\.com|googleapis\.com/i.test(normalizedUrl);
-    if (isDrivePdf) {
-        return '';
-    }
-
-    try {
-        if (!window.__msofiPdfPreviewLib) {
-            const pdfModule = await import('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.2.67/pdf.min.mjs');
-            window.__msofiPdfPreviewLib = pdfModule;
-        }
-
-        const pdfjsLib = window.__msofiPdfPreviewLib;
-        if (!pdfjsLib?.getDocument) return '';
-
-        const workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.2.67/pdf.worker.min.mjs';
-        pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrc;
-
-        const pdfDoc = await pdfjsLib.getDocument({ url: normalizedUrl }).promise;
-        const page = await pdfDoc.getPage(1);
-        const viewport = page.getViewport({ scale: 1.05 });
-        const canvas = document.createElement('canvas');
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        const context = canvas.getContext('2d');
-        await page.render({ canvasContext: context, viewport }).promise;
-        return `<div style="margin:10px 0;"><img src="${canvas.toDataURL('image/png')}" alt="Preview" style="width:100%; max-width:320px; border-radius:8px; border:1px solid #000; background:#fff;" /></div>`;
-    } catch (err) {
-        console.warn('Unable to generate PDF preview:', err?.message || err);
-        return '';
-    }
-}
-
-function buildLibrarySelectionListHtml(results, query) {
+function buildLibrarySelectionListHtml(results, query, warning = '') {
     if (!Array.isArray(results) || !results.length) {
-        return 'No matching book was found in the MEBV Library.';
+        return '<div class="msofi-library-results">No matching indexed document content was found in the MEBV Library.</div>';
     }
 
-    const intro = `<div style="font-size:13px; color:#000; margin-bottom:10px;">Please choose the book you want by entering the number shown below.</div>`;
-    const header = `<div style="font-size:12px; color:#000; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px; font-weight:700;">MEBV Library • ${escapeHtml(query || 'library search')}</div>`;
-    const cards = results.slice(0, 6).map((item, index) => {
-        const title = escapeHtml(item?.title || 'Untitled resource');
-        const subject = escapeHtml(getLibraryField(item, ['subject', 'subject_name', 'subjectName']) || 'Not listed');
-        const formClass = escapeHtml(getLibraryField(item, ['form', 'class', 'class_name', 'form_name', 'level']) || 'Not listed');
-        const category = escapeHtml(getLibraryField(item, ['category', 'type']) || 'Library');
-        const sizeText = item?.file_size ? `File size: ${escapeHtml(item.file_size)}` : 'File size: Not listed';
-        const description = escapeHtml(String(item?.description || 'No description provided by the library catalogue.').trim());
-
+    const cards = results.slice(0, 5).map((item, index) => {
+        const title = escapeHtml(item?.title || 'Untitled document');
+        const subject = escapeHtml(item?.subject || 'Subject not listed');
+        const level = escapeHtml(item?.level || '');
+        const category = escapeHtml(item?.category || 'Library');
+        const excerpt = escapeHtml(String(item?.excerpt || '').trim());
+        const section = escapeHtml(librarySectionLabel(item));
+        const description = escapeHtml(String(item?.description || '').trim());
         return `
-            <div style="margin-top:10px; padding:12px; border:1px solid #000; border-radius:var(--radius-md); background:#fff;">
-                <div style="font-size:11px; color:#000; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:6px; font-weight:700;">${index + 1}. ${title}</div>
-                <div style="font-size:13px; color:#000; font-weight:700; margin-bottom:6px;">${title}</div>
-                <div style="font-size:12px; color:#000; line-height:1.5; margin-bottom:6px;">Subject: ${subject}</div>
-                <div style="font-size:12px; color:#000; line-height:1.5; margin-bottom:6px;">Form/Class: ${formClass}</div>
-                <div style="font-size:12px; color:#000; line-height:1.5; margin-bottom:6px;">Category: ${category}</div>
-                <div style="font-size:12px; color:#000; line-height:1.5; margin-bottom:6px;">${sizeText}</div>
-                <div style="font-size:12px; color:#000; line-height:1.5;">${description}</div>
-            </div>
+            <article class="msofi-library-result-card">
+                <div class="msofi-library-result-title">${index + 1}. ${title}</div>
+                <div class="msofi-library-result-meta">${subject}${level ? ` · ${level}` : ''} · ${category} · ${section}</div>
+                ${description ? `<div class="msofi-library-result-meta">${description}</div>` : ''}
+                ${excerpt ? `<div class="msofi-library-result-excerpt">${excerpt}</div>` : ''}
+            </article>
         `;
     }).join('');
-
-    return `${intro}${header}${cards}<div style="margin-top:12px; font-size:13px; color:#000;">Reply with the number of the book you want to download.</div>`;
+    const warningMarkup = warning ? `<div class="msofi-library-result-meta">${escapeHtml(warning)}</div>` : '';
+    return `<div class="msofi-library-results">
+        <div class="msofi-library-results-intro">Content matches from the MEBV Library for “${escapeHtml(query || 'your search')}”. Reply with a number or title to explore one.</div>
+        ${warningMarkup}${cards}
+    </div>`;
 }
 
-function getLibraryPreviewImageUrl(item) {
-    const previewUrl = item?.thumbnail || item?.image_url || item?.cover_url || item?.image || item?.preview_url || item?.preview_image || '';
-    return typeof previewUrl === 'string' && previewUrl.trim() ? previewUrl.trim() : '../assets/Icon.png?v=2';
-}
-
-async function buildLibrarySelectionResultHtml(item) {
-    const title = escapeHtml(item?.title || 'Untitled resource');
-    const subject = escapeHtml(getLibraryField(item, ['subject', 'subject_name', 'subjectName']) || 'Not listed');
-    const formClass = escapeHtml(getLibraryField(item, ['form', 'class', 'class_name', 'form_name', 'level']) || 'Not listed');
-    const category = escapeHtml(getLibraryField(item, ['category', 'type']) || 'Library');
-    const sizeText = item?.file_size ? `File size: ${escapeHtml(item.file_size)}` : 'File size: Not listed';
-    const description = escapeHtml(String(item?.description || 'No description provided by the library catalogue.').trim());
-    const previewUrl = getLibraryPreviewImageUrl(item);
-    const previewMarkup = previewUrl
-        ? `<img src="${escapeHtml(previewUrl)}" alt="${title}" style="width:100%; max-width:240px; max-height:280px; object-fit:cover; border-radius:var(--radius-md); display:block; border:1px solid #000; background:#fff;" />`
-        : `<div style="padding:14px; border:1px dashed #000; border-radius:var(--radius-md); background:#fff; color:#000;">Preview not available for this book.</div>`;
-    const downloadLink = item?.download_url
-        ? `<button type="button" data-book-download-url="${escapeHtml(item.download_url)}" data-book-download-name="${escapeHtml(title)}" style="display:inline-flex; align-items:center; justify-content:center; gap:8px; margin-top:12px; padding:10px 14px; border-radius:var(--radius-md); border:1px solid #000; background:#fff; color:#000; text-decoration:none; font-weight:700; cursor:pointer;">Download ${title}</button>`
-        : '<span style="font-size:12px; color:#000;">Download not available yet</span>';
+function buildLibrarySelectionResultHtml(item) {
+    const title = escapeHtml(item?.title || 'Untitled document');
+    const subject = escapeHtml(item?.subject || 'Subject not listed');
+    const level = escapeHtml(item?.level || 'Level not listed');
+    const category = escapeHtml(item?.category || 'Library');
+    const section = escapeHtml(librarySectionLabel(item));
+    const excerpt = escapeHtml(String(item?.excerpt || '').trim());
+    const description = escapeHtml(String(item?.description || '').trim());
+    const documentId = escapeHtml(item?.document_id || item?.id || '');
+    const actions = documentId ? `
+        <div class="msofi-library-actions">
+            <button type="button" data-library-document-action="preview" data-library-document-id="${documentId}" data-library-document-name="${title}">Preview document</button>
+            <button type="button" data-library-document-action="download" data-library-document-id="${documentId}" data-library-document-name="${title}">Download document</button>
+        </div>
+    ` : '<div class="msofi-library-result-meta">A secure file action is not available for this result.</div>';
 
     return `
-        <div style="padding:14px; border:1px solid #000; border-radius:var(--radius-md); background:#fff;">
-            <div style="font-size:12px; color:#000; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:8px; font-weight:700;">Selected Book</div>
-            <div style="display:grid; gap:12px;">
-                <div style="display:flex; flex-direction:column; gap:6px;">
-                    <div style="font-size:14px; color:#000; font-weight:700;">${title}</div>
-                    <div style="font-size:12px; color:#000;">Category: ${category}</div>
-                    <div style="font-size:12px; color:#000;">Subject: ${subject}</div>
-                    <div style="font-size:12px; color:#000;">Form/Class: ${formClass}</div>
-                    <div style="font-size:12px; color:#000;">${sizeText}</div>
-                </div>
-                <div style="padding:10px; border:1px solid #000; border-radius:var(--radius-md); background:#fff;">
-                    <div style="font-size:12px; color:#000; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:8px; font-weight:700;">Preview</div>
-                    ${previewMarkup}
-                </div>
-                <div style="padding:10px; border:1px solid #000; border-radius:var(--radius-md); background:#fff;">
-                    <div style="font-size:12px; color:#000; line-height:1.5; margin-bottom:8px;">${description || 'No description provided by the library catalogue.'}</div>
-                    ${downloadLink}
-                </div>
-            </div>
-        </div>
+        <article class="msofi-library-selection-card">
+            <div class="msofi-library-result-title">${title}</div>
+            <div class="msofi-library-result-meta">${subject} · ${level} · ${category} · ${section}</div>
+            ${description ? `<p class="msofi-library-result-meta">${description}</p>` : ''}
+            ${excerpt ? `<blockquote class="msofi-library-result-excerpt">${excerpt}</blockquote>` : ''}
+            ${actions}
+            <div class="msofi-library-result-meta">Source: MEBV Library · ${section}</div>
+        </article>
     `;
+}
+
+function getLibrarySelectionIndex(messageText, results) {
+    if (!Array.isArray(results) || !results.length) return -1;
+    const text = String(messageText || '').trim().toLowerCase();
+    const numberMatch = text.match(/^\s*(?:book|option|result|number)?\s*#?\s*(\d{1,2})\s*\.?\s*$/i);
+    if (numberMatch) {
+        const index = Number(numberMatch[1]) - 1;
+        return index >= 0 && index < results.length ? index : -1;
+    }
+    const ordinalMatch = text.match(/\b(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)\b/);
+    const ordinals = { first: 0, '1st': 0, second: 1, '2nd': 1, third: 2, '3rd': 2, fourth: 3, '4th': 3, fifth: 4, '5th': 4 };
+    if (ordinalMatch) {
+        const index = ordinals[ordinalMatch[1]];
+        if (index >= 0 && index < results.length) return index;
+    }
+    const matchingTitles = results
+        .map((item, index) => ({ index, title: String(item?.title || '').toLowerCase().trim() }))
+        .filter((item) => item.title.length > 3 && text.includes(item.title));
+    return matchingTitles.length === 1 ? matchingTitles[0].index : -1;
+}
+
+function isExplicitLibrarySearch(messageText) {
+    return /\b(?:search (?:the )?library|search for (?:some )?books?|find (?:me )?(?:(?:another|different|a|an|some|more) )?(?:book|textbook|novel)s?|recommend|suggest|show me (?:some |more )?books|list books|another book|different book|look for (?:another )?book|do you have (?:a |any )?books?)\b/i.test(String(messageText || ''));
 }
 
 function renderInlineMarkdown(text) {
@@ -2984,6 +3048,17 @@ function streamMarkdownBlock(block, streamHost, onComplete) {
     revealTextIntoElement(paragraphElement, block.text || '', 16, onComplete, renderInlineMarkdown(block.text || ''));
 }
 
+function addDeveloperAttribution(bubble) {
+    if (!bubble || bubble.dataset.developerAttribution === 'true') return;
+    const attribution = document.createElement('div');
+    attribution.className = 'ai-message-attribution';
+    attribution.innerHTML = '<strong>Msofi AI</strong><span>Developed by Genius Malawi</span>';
+    const streamHost = bubble.querySelector('.ai-response-stream');
+    if (streamHost) streamHost.insertAdjacentElement('afterend', attribution);
+    else bubble.appendChild(attribution);
+    bubble.dataset.developerAttribution = 'true';
+}
+
 function streamAssistantResponseBubble(bubble, text, isCode = false) {
     if (!bubble) return;
 
@@ -2993,6 +3068,7 @@ function streamAssistantResponseBubble(bubble, text, isCode = false) {
     const raw = String(text || '').trim();
     if (!raw) {
         streamHost.innerHTML = '<p class="ai-markdown-paragraph">No response received.</p>';
+        addDeveloperAttribution(bubble);
         return;
     }
 
@@ -3017,6 +3093,7 @@ function streamAssistantResponseBubble(bubble, text, isCode = false) {
             bubble.classList.add('stream-complete');
             stopStreamViewportFollow();
             streamViewportFollowActive = false;
+            addDeveloperAttribution(bubble);
             return;
         }
 
@@ -3060,9 +3137,13 @@ function appendMessageBubble(sender, text, isCode = false, anchorBubble = null) 
     bubble.dataset.messageText = stripMessageMarkup(text || '');
 
     const senderName = sender === 'user' ? 'You' : 'Msofi AI';
+    const attribution = sender === 'msofi'
+        ? '<div class="ai-message-attribution"><strong>Msofi AI</strong><span>Developed by Genius Malawi</span></div>'
+        : '';
     bubble.innerHTML = `
         <strong class="ai-bubble-label">${senderName}</strong>
         ${cleanText}
+        ${attribution}
         ${buildMessageToolbarHtml(text, sender)}
     `;
 
@@ -3080,14 +3161,15 @@ function appendMessageBubble(sender, text, isCode = false, anchorBubble = null) 
  * Executes communication with the secure msofi-ai Edge Function.
  * Implements a single automatic retry block on network/CORS interruptions.
  */
-async function callMsofiEdgeFunction(messageText, mode, fileUrl, allowRetry = true) {
+async function callMsofiEdgeFunction(messageText, mode, fileUrl, context = {}, allowRetry = true) {
     try {
         const { data, error } = await supabase.functions.invoke('msofi-ai', {
             body: {
                 message: messageText,
                 mode: mode,
                 file_url: fileUrl,
-                conversation_id: activeConversationId
+                conversation_id: activeConversationId,
+                library_document_id: context.libraryDocumentId || null
             }
         });
 
@@ -3099,7 +3181,7 @@ async function callMsofiEdgeFunction(messageText, mode, fileUrl, allowRetry = tr
     } catch (err) {
         if (allowRetry) {
             console.warn("Msofi cloud connection interrupted. Retrying request execution once...", err.message);
-            return await callMsofiEdgeFunction(messageText, mode, fileUrl, false);
+            return await callMsofiEdgeFunction(messageText, mode, fileUrl, context, false);
         }
         throw err;
     }
@@ -3141,31 +3223,39 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
         const libraryIntent = detectLibraryIntent(messageText);
         let responseText = '';
 
-        if (pendingLibraryResults && /^\d+$/.test(messageText)) {
-            const selectionIndex = Number(messageText);
-            const selectedBook = pendingLibraryResults[selectionIndex - 1];
+        const selectionIndex = getLibrarySelectionIndex(messageText, pendingLibraryResults);
+        if (pendingLibraryResults && selectionIndex >= 0) {
+            const selectedBook = pendingLibraryResults[selectionIndex];
 
             if (selectedBook) {
+                activeLibraryDocumentId = selectedBook.document_id || selectedBook.id || null;
                 pendingLibraryResults = null;
                 pendingLibraryQuery = null;
-                responseText = await buildLibrarySelectionResultHtml(selectedBook);
-            } else {
-                responseText = `<div style="margin-bottom:8px; color:var(--text-secondary);">Selection is invalid. Please choose a valid number from the list below.</div>${buildLibrarySelectionListHtml(pendingLibraryResults, pendingLibraryQuery)}`;
+                responseText = buildLibrarySelectionResultHtml(selectedBook);
             }
-        } else if (pendingLibraryResults) {
-            responseText = `<div style="margin-bottom:8px; color:var(--text-secondary);">Selection is invalid. Please choose a valid number from the list below.</div>${buildLibrarySelectionListHtml(pendingLibraryResults, pendingLibraryQuery)}`;
-        } else if (libraryIntent.isLibraryRequest) {
-            const searchResult = await searchMebvLibrary(libraryIntent.query, { category: libraryIntent.category });
+        } else if (libraryIntent.isLibraryRequest && (!activeLibraryDocumentId || isExplicitLibrarySearch(messageText))) {
+            activeLibraryDocumentId = null;
+            const searchResult = await searchMebvLibrary(libraryIntent.query, {
+                category: libraryIntent.category,
+                subject: libraryIntent.subject,
+                level: libraryIntent.level
+            });
 
             if (searchResult.ok && searchResult.results?.length) {
                 pendingLibraryResults = searchResult.results;
                 pendingLibraryQuery = libraryIntent.query;
-                responseText = buildLibrarySelectionListHtml(searchResult.results, libraryIntent.query);
+                responseText = buildLibrarySelectionListHtml(searchResult.results, libraryIntent.query, searchResult.warning);
+            } else if (searchResult.ok) {
+                pendingLibraryResults = null;
+                pendingLibraryQuery = null;
+                responseText = `No indexed document content matched “${escapeHtml(libraryIntent.query)}” in the MEBV Library.${searchResult.warning ? `\n\n${escapeHtml(searchResult.warning)}` : ''}`;
             } else {
-                responseText = 'No matching book was found in the MEBV Library.';
+                responseText = `I couldn’t search the indexed MEBV Library just now. ${escapeHtml(searchResult.error || 'Please try again shortly.')}`;
             }
         } else {
-            const data = await callMsofiEdgeFunction(messageText, mode, fileUrl);
+            const data = await callMsofiEdgeFunction(messageText, mode, fileUrl, {
+                libraryDocumentId: activeLibraryDocumentId
+            });
             responseText = data.response || data.reply || '';
 
             if (data.conversation_id) {
@@ -3182,10 +3272,21 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
         }
 
         if (currentUser?.id) {
-            await persistCurrentConversationTurn(messageText || `Uploaded attachment: ${currentAttachment?.name || 'document'}`, responseText);
+            await persistCurrentConversationTurn(
+                messageText || `Uploaded attachment: ${currentAttachment?.name || 'document'}`,
+                responseText,
+                activeLibraryDocumentId
+            );
         } else {
             ensureActiveConversation();
-            addMessageToConversation(activeConversationId || createConversationId(), messageText || `Uploaded attachment: ${currentAttachment?.name || 'document'}`, responseText, null, new Date().toISOString());
+            addMessageToConversation(
+                activeConversationId || createConversationId(),
+                messageText || `Uploaded attachment: ${currentAttachment?.name || 'document'}`,
+                responseText,
+                null,
+                new Date().toISOString(),
+                activeLibraryDocumentId
+            );
             renderConversationHistoryList();
         }
     } catch (err) {
@@ -3224,16 +3325,19 @@ function setupMessagingSubmission() {
     });
 
     viewport.addEventListener('click', async (event) => {
-        const downloadButton = event.target.closest('[data-book-download-url]');
-        if (downloadButton) {
+        const target = event.target instanceof Element ? event.target : null;
+        const documentButton = target?.closest('[data-library-document-action]');
+        if (documentButton) {
             event.preventDefault();
-            const downloadUrl = downloadButton.dataset.bookDownloadUrl || '';
-            const downloadName = downloadButton.dataset.bookDownloadName || '';
-            await handleBookDownload(downloadUrl, downloadName);
+            await handleIndexedDocumentAction(
+                documentButton.dataset.libraryDocumentId,
+                documentButton.dataset.libraryDocumentName,
+                documentButton.dataset.libraryDocumentAction
+            );
             return;
         }
 
-        const actionButton = event.target.closest('[data-message-action]');
+        const actionButton = target?.closest('[data-message-action]');
         if (!actionButton) return;
 
         const bubble = actionButton.closest('.ai-message-bubble');

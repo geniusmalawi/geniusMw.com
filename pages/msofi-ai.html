@@ -4,14 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Msofi AI Assistant - Genius Malawi</title>
-    <meta name="description" content="Engage with Msofi AI, the premium super intelligence tailored for Malawi. Get assistance in homework, writing, coding, agriculture, business, medical information, and legal research.">
+    <meta name="description" content="Chat with Msofi AI, your assistant for learning, writing, coding, translation, document work, and creative ideas.">
     
     <!-- Favicon Links -->
     <link rel="icon" type="image/png" href="../assets/Icon.png?v=2">
     <link rel="apple-touch-icon" href="../assets/Icon.png?v=2">
     
     <!-- Stylesheets -->
-    <link rel="stylesheet" href="../css/style.css?v=2.0.4">
+    <link rel="stylesheet" href="../css/style.css?v=2026.1.11">
 </head>
 <body class="msofi-ai-page">
 
@@ -99,7 +99,7 @@
                             <path d="M16 16L21 21" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path>
                         </svg>
                     </button>
-                    <button id="sidebar-collapse-btn" class="msofi-sidebar-collapse-btn" type="button" aria-label="Collapse sidebar">☰</button>
+                    <button id="sidebar-collapse-btn" class="msofi-sidebar-collapse-btn" type="button" aria-label="Close sidebar">×</button>
                 </div>
             </div>
 
@@ -183,9 +183,22 @@
                         </label>
                         <input type="file" id="ai-file-uploader" style="display: none;" accept=".pdf,.docx,.pptx,.xlsx">
 
-                        <textarea id="chat-text-input" class="msofi-chat-textarea" rows="1" placeholder="Type a message..." autocomplete="off" spellcheck="true"></textarea>
+                        <textarea id="chat-text-input" class="msofi-chat-textarea" rows="1" placeholder="Ask Msofi AI anything, or describe the book you're looking for..." autocomplete="off" spellcheck="true" aria-label="Message Msofi AI"></textarea>
 
                         <div class="msofi-composer-actions">
+                            <button type="button" id="composer-search-btn" class="msofi-composer-icon-button" aria-label="Search conversations">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"></circle>
+                                    <path d="M16 16L21 21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path>
+                                </svg>
+                            </button>
+                            <button type="button" id="composer-image-mode-btn" class="msofi-composer-icon-button" aria-label="Switch to image generation mode">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"></rect>
+                                    <circle cx="9" cy="10" r="1.6" fill="currentColor"></circle>
+                                    <path d="m5 17 5-5 3.5 3 2.5-2 3 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
+                                </svg>
+                            </button>
                             <button type="button" id="voice-input-btn" class="msofi-composer-icon-button" aria-label="Record speech input">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3Zm-5 1.5V16a5 5 0 0 0 10 0v-0.5a1 1 0 1 1 2 0V16a7 7 0 0 1-6 6.93A7 7 0 0 1 5 16v-0.5a1 1 0 1 1 2 0Z" />
@@ -204,12 +217,10 @@
         </main>
     </div>
 
-    <input type="file" id="msofi-profile-photo-uploader" accept="image/*" hidden>
-
     <div id="msofi-feedback-layer" class="msofi-feedback-layer" aria-live="polite" aria-atomic="true"></div>
     <div id="msofi-modal-overlay" class="msofi-modal-overlay" hidden></div>
 
     <!-- Script Import -->
-    <script type="module" src="../js/msofi-ai.js?v=2.0.4"></script>
+    <script type="module" src="../js/msofi-ai.js?v=2026.1.11"></script>
 </body>
 </html>

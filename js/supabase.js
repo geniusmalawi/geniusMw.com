@@ -95,7 +95,65 @@ export function validateFile(file, uploadType) {
         return { valid: false, error: 'Unsupported file extension or format type.' };
     }
 
+    if (uploadType === 'avatar') {
+        const extension = file.name.split('.').pop().toLowerCase();
+        if (!['jpg', 'jpeg', 'png', 'webp'].includes(extension) ||
+            !['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(file.type)) {
+            return { valid: false, error: 'Profile pictures must be JPG, JPEG, PNG, or WebP images.' };
+        }
+    }
+
     return { valid: true, error: null };
+}
+
+const AUTH_REDIRECT_PATHS = new Set([
+    '/',
+    '/index.html',
+    '/pages/msofi-ai.html',
+    '/pages/profile.html',
+    '/pages/payments.html',
+    '/pages/support.html'
+]);
+
+function getAllowedAuthPath(path) {
+    try {
+        const target = new URL(path || '/', window.location.href);
+        if (target.origin !== window.location.origin && window.location.protocol !== 'file:') {
+            return '/';
+        }
+
+        let targetPath = target.pathname;
+        if (window.location.protocol === 'file:' && !AUTH_REDIRECT_PATHS.has(targetPath)) {
+            const pagesIndex = targetPath.lastIndexOf('/pages/');
+            if (pagesIndex >= 0) {
+                targetPath = targetPath.slice(pagesIndex);
+            } else if (targetPath.endsWith('/index.html')) {
+                targetPath = '/';
+            }
+        }
+
+        return AUTH_REDIRECT_PATHS.has(targetPath) ? targetPath : '/';
+    } catch (error) {
+        return '/';
+    }
+}
+
+export function getAuthRedirectPath() {
+    return getAllowedAuthPath(new URLSearchParams(window.location.search).get('next'));
+}
+
+export function getAuthRedirectUrl() {
+    return new URL(getAuthRedirectPath(), window.location.origin).toString();
+}
+
+export function buildLoginUrl(returnPath = '/') {
+    const loginPath = window.location.protocol === 'file:'
+        ? (window.location.pathname.toLowerCase().includes('/pages/') ? 'login.html' : 'pages/login.html')
+        : '/pages/login.html';
+    const loginUrl = new URL(loginPath, window.location.href);
+    const safePath = getAllowedAuthPath(returnPath);
+    if (safePath !== '/') loginUrl.searchParams.set('next', safePath);
+    return loginUrl.toString();
 }
 
 // ==========================================
@@ -106,13 +164,15 @@ export const authAPI = {
     /**
      * Registers a new platform profile using strict email validation.
      */
-    async signUp(email, password, fullName) {
+    async signUp(email, password, fullName, metadata = {}) {
         const { data, error } = await supabase.auth.signUp({
             email,
             password,
             options: {
+                emailRedirectTo: getAuthRedirectUrl(),
                 data: {
-                    full_name: fullName
+                    full_name: fullName,
+                    ...metadata
                 }
             }
         });
@@ -133,7 +193,10 @@ export const authAPI = {
      * Initiates Google social single-sign-on (SSO).
      */
     async signInWithGoogle() {
-        const { data, error } = await supabase.auth.signInWithOAuth({ provider: 'google' });
+        const { data, error } = await supabase.auth.signInWithOAuth({
+            provider: 'google',
+            options: { redirectTo: getAuthRedirectUrl() }
+        });
         if (error) throw error;
         return data;
     },
@@ -142,7 +205,10 @@ export const authAPI = {
      * Initiates Facebook social single-sign-on (SSO).
      */
     async signInWithFacebook() {
-        const { data, error } = await supabase.auth.signInWithOAuth({ provider: 'facebook' });
+        const { data, error } = await supabase.auth.signInWithOAuth({
+            provider: 'facebook',
+            options: { redirectTo: getAuthRedirectUrl() }
+        });
         if (error) throw error;
         return data;
     },
@@ -181,12 +247,18 @@ export const authAPI = {
      * Evaluates security rules to ensure user has authenticated access.
      */
     async checkSession(redirectOnFailure = true) {
-        const { data: { session } } = await supabase.auth.getSession();
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+        const session = data?.session || null;
         if (!session && redirectOnFailure) {
-            console.warn('[auth] redirecting to login because no session was found', { redirectOnFailure, currentPath: window.location.pathname });
-            window.location.href = '/pages/login.html';
+            const returnPath = getAllowedAuthPath(window.location.pathname);
+            window.location.replace(buildLoginUrl(returnPath));
         }
         return session;
+    },
+
+    redirectToLogin(returnPath = window.location.pathname) {
+        window.location.replace(buildLoginUrl(returnPath));
     }
 };
 

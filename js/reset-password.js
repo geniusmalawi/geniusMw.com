@@ -6,7 +6,7 @@
 // Dependencies: js/supabase.js
 // =====================================================================
 
-import { supabase } from './supabase.js';
+import { supabase, getAuthRedirectPath } from './supabase.js';
 
 document.addEventListener('DOMContentLoaded', () => {
     // Dismiss Reset Page Loader
@@ -14,6 +14,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Initialize Event Bindings
     setupResetFlow();
+    setupPasswordVisibility();
 });
 
 // ==========================================
@@ -76,6 +77,20 @@ function setupResetFlow() {
             return;
         }
 
+        function setupPasswordVisibility() {
+            document.querySelectorAll('[data-password-toggle]').forEach((toggle) => {
+                toggle.addEventListener('click', () => {
+                    const input = document.getElementById(toggle.dataset.passwordToggle);
+                    if (!(input instanceof HTMLInputElement)) return;
+                    const showPassword = input.type === 'password';
+                    input.type = showPassword ? 'text' : 'password';
+                    toggle.textContent = showPassword ? 'Hide' : 'Show';
+                    toggle.setAttribute('aria-label', `${showPassword ? 'Hide' : 'Show'} password`);
+                    toggle.setAttribute('aria-pressed', String(showPassword));
+                });
+            });
+        }
+
         if (password !== confirm) {
             displayAlert('Verification Violation: Password entries do not match.');
             return;
@@ -88,15 +103,12 @@ function setupResetFlow() {
             submitBtn.disabled = true;
 
             // Trigger password update for the currently authenticated session user
-            const { error } = await supabase.auth.updateUser({ password: password });
+            const { error } = await supabase.auth.updateUser({ password });
 
             if (error) throw error;
 
-            displayAlert('Password successfully updated. Directing you to login portal...', 'success');
-            
-            setTimeout(() => {
-                window.location.href = 'login.html';
-            }, 1500);
+            displayAlert('Password successfully updated. Returning to your Msofi AI destination...', 'success');
+            window.setTimeout(() => window.location.replace(getAuthRedirectPath()), 1000);
 
         } catch (err) {
             displayAlert(err.message || 'An error occurred during password update.');

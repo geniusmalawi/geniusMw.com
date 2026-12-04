@@ -6,22 +6,22 @@
 // Dependencies: js/supabase.js
 // =====================================================================
 
-import { supabase, authAPI } from './supabase.js';
+import { supabase, authAPI, getAuthRedirectPath } from './supabase.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
-    // Dismiss Page Loader
     dismissSplashLoader();
-
-    // Session Pre-Check: Redirect active sessions to dashboard
-    const session = await supabase.auth.getSession();
-    if (session?.data?.session) {
-        window.location.replace('/');
-        return;
-    }
-
-    // Initialize Event Bindings
     setupRegistrationForm();
     setupSSOButtons();
+    setupPasswordVisibility();
+    preserveReturnDestination();
+
+    try {
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+        if (data?.session) window.location.replace(getAuthRedirectPath());
+    } catch (error) {
+        displayAlert(error.message || 'Unable to verify your sign-in session. Please try again.');
+    }
 });
 
 // ==========================================
@@ -94,52 +94,33 @@ function setupRegistrationForm() {
         }
 
         try {
-            displayAlert('Verifying network registries...', 'success');
-            
-            let referredByUUID = null;
-
-            // Optional: Verify referral code if supplied
             if (referralInput) {
-                const { data: refProfile, error: refErr } = await supabase
-                    .from('profiles')
-                    .select('id')
-                    .eq('referral_code', referralInput.toUpperCase())
-                    .single();
-
-                if (refErr || !refProfile) {
+                const { data: validReferral, error: referralError } = await supabase.rpc(
+                    'is_valid_referral_code',
+                    { p_code: referralInput.toUpperCase() }
+                );
+                if (referralError) throw referralError;
+                if (!validReferral) {
                     displayAlert('Invalid Referral: The provided referral code does not match any active user.');
                     return;
                 }
-                referredByUUID = refProfile.id;
             }
 
-            // Step 1: Sign Up with Auth Credentials
-            const signUpResponse = await authAPI.signUp(email, password, fullName);
-            
+            const signUpResponse = await authAPI.signUp(email, password, fullName, {
+                phone: phone || null,
+                referral_code: referralInput ? referralInput.toUpperCase() : null
+            });
+
             if (!signUpResponse?.user) {
                 throw new Error('An unexpected registration failure occurred.');
             }
 
-            // Step 2: Sync profile fields initialized during trigger execution (ReferredBy & Phone)
-            const updatePayload = {};
-            if (phone) updatePayload.phone = phone;
-            if (referredByUUID) updatePayload.referred_by = referredByUUID;
-
-            if (Object.keys(updatePayload).length > 0) {
-                const { error: updateErr } = await supabase
-                    .from('profiles')
-                    .update(updatePayload)
-                    .eq('id', signUpResponse.user.id);
-
-                if (updateErr) {
-                    console.warn('Silent non-fatal update warning:', updateErr.message);
-                }
+            if (signUpResponse.session) {
+                window.location.replace(getAuthRedirectPath());
+                return;
             }
 
-            displayAlert('Registration complete! Directing you to login portal...', 'success');
-            setTimeout(() => {
-                window.location.href = 'login.html';
-            }, 1500);
+            displayAlert('Account created. Check your email to confirm your address, then sign in to continue.', 'success');
 
         } catch (error) {
             displayAlert(error.message || 'An error occurred during account creation. Please try again.');
@@ -175,4 +156,27 @@ function setupSSOButtons() {
             }
         });
     }
+}
+
+function setupPasswordVisibility() {
+    document.querySelectorAll('[data-password-toggle]').forEach((toggle) => {
+        toggle.addEventListener('click', () => {
+            const input = document.getElementById(toggle.dataset.passwordToggle);
+            if (!(input instanceof HTMLInputElement)) return;
+            const showPassword = input.type === 'password';
+            input.type = showPassword ? 'text' : 'password';
+            toggle.textContent = showPassword ? 'Hide' : 'Show';
+            toggle.setAttribute('aria-label', `${showPassword ? 'Hide' : 'Show'} password`);
+            toggle.setAttribute('aria-pressed', String(showPassword));
+        });
+    });
+}
+
+function preserveReturnDestination() {
+    if (!new URLSearchParams(window.location.search).has('next')) return;
+    document.querySelectorAll('[data-preserve-next]').forEach((link) => {
+        const target = new URL(link.href, window.location.href);
+        target.searchParams.set('next', getAuthRedirectPath());
+        link.href = target.toString();
+    });
 }

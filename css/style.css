@@ -7,7 +7,7 @@
    Dependencies: Google Fonts (Montserrat & Playfair Display)
    ===================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Montserrat:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap');
 
 /* ==========================================
    1. DESIGN TOKENS (CSS CUSTOM PROPERTIES)
@@ -38,6 +38,7 @@
     /* Structural Properties */
     --font-heading: 'Playfair Display', serif;
     --font-body: 'Montserrat', sans-serif;
+    --font-msofi: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     --radius-sm: 8px;
     --radius-md: 12px;
     --radius-lg: 16px;
@@ -771,7 +772,7 @@ header.luxury-card > .container > nav {
     padding-top: env(safe-area-inset-top);
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-family: var(--font-msofi);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -806,6 +807,188 @@ header.luxury-card > .container > nav {
     --success: #000000;
     --shadow-luxury: none;
     --glass-border: 1px solid rgba(0, 0, 0, 0.14);
+}
+
+.msofi-ai-page,
+.msofi-ai-page button,
+.msofi-ai-page input,
+.msofi-ai-page textarea,
+.msofi-ai-page select {
+    font-family: var(--font-msofi);
+}
+
+.ai-message-attribution {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 14px;
+    padding-top: 9px;
+    border-top: 1px solid rgba(43, 99, 169, 0.12);
+    color: #64748b;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.ai-message-attribution strong {
+    color: #2764b1;
+    font-weight: 600;
+}
+
+.msofi-library-results {
+    display: grid;
+    gap: 10px;
+    color: #263c5a;
+}
+
+.msofi-library-results-intro {
+    color: #47617f;
+    font-size: 13px;
+}
+
+.msofi-library-result-card,
+.msofi-library-selection-card {
+    padding: 14px;
+    border: 1px solid rgba(44, 104, 176, 0.16);
+    border-radius: 14px;
+    background: linear-gradient(145deg, #fff, #f5f9ff);
+    box-shadow: 0 8px 24px rgba(27, 74, 133, 0.06);
+}
+
+.msofi-library-result-title {
+    color: #173c70;
+    font-size: 14px;
+    font-weight: 650;
+}
+
+.msofi-library-result-meta,
+.msofi-library-result-excerpt {
+    margin-top: 5px;
+    color: #49627e;
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+.msofi-library-result-excerpt {
+    padding: 9px 10px;
+    border-left: 2px solid #42b9d8;
+    background: rgba(57, 153, 213, 0.06);
+}
+
+.msofi-library-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.msofi-library-actions button {
+    min-height: 36px;
+    padding: 7px 12px;
+    border: 1px solid rgba(36, 104, 183, 0.24);
+    border-radius: 10px;
+    background: #fff;
+    color: #19559e;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    transition: background-color 160ms ease, border-color 160ms ease, transform 160ms ease;
+}
+
+.msofi-library-actions button:hover {
+    border-color: #278acb;
+    background: #eff8ff;
+    transform: translateY(-1px);
+}
+
+.msofi-library-actions button:disabled {
+    cursor: wait;
+    opacity: 0.65;
+    transform: none;
+}
+
+.library-index-notice {
+    margin-bottom: 20px;
+    color: var(--text-secondary);
+}
+
+.library-index-notice p {
+    margin-top: 6px;
+}
+
+#library-index-feedback {
+    min-height: 1.4em;
+    color: var(--success);
+    font-size: 13px;
+}
+
+#library-index-feedback.is-error,
+.library-index-error {
+    color: var(--error);
+}
+
+.library-index-list {
+    display: grid;
+    gap: 10px;
+    margin-top: 14px;
+}
+
+.library-index-item {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px;
+    border: 1px solid rgba(44, 104, 176, 0.14);
+    border-radius: 12px;
+    background: rgba(42, 105, 184, 0.04);
+}
+
+.library-index-item-main {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+
+.library-index-item-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.library-index-item-main strong {
+    overflow-wrap: anywhere;
+}
+
+.library-index-item-main span,
+.library-index-item-main small,
+.library-index-empty {
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.library-index-item-main small {
+    line-height: 1.5;
+}
+
+.library-index-error {
+    margin-top: 3px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+    .library-index-item {
+        flex-direction: column;
+    }
+
+    .library-index-item .btn-secondary {
+        width: 100%;
+    }
+
+    .library-index-item-actions {
+        width: 100%;
+    }
 }
 
 .msofi-ai-page .msofi-topbar,
@@ -3191,4 +3374,1416 @@ input, textarea, select, button {
         justify-content: flex-end;
         gap: 10px;
     }
+}
+
+.home-page {
+    background:
+        radial-gradient(ellipse at 74% 14%, rgba(212, 175, 55, 0.1), transparent 34rem),
+        var(--bg-deep);
+}
+
+.home-header {
+    position: relative;
+    z-index: 5;
+    border-bottom: 1px solid var(--gold-translucent);
+    background: rgba(5, 5, 5, 0.82);
+    backdrop-filter: blur(18px);
+}
+
+.home-header-inner {
+    width: min(1200px, calc(100% - 48px));
+    min-height: 84px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+}
+
+.home-brand img {
+    display: block;
+    width: auto;
+    height: 48px;
+}
+
+.home-navigation,
+.home-auth-actions,
+.home-accessibility-actions {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.home-accessibility-actions .btn-secondary {
+    width: auto;
+    min-width: 0;
+    padding: 9px 12px;
+}
+
+.home-navigation > a {
+    color: var(--text-secondary);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.home-navigation .btn-primary,
+.home-navigation .btn-secondary,
+.home-hero-actions .btn-primary,
+.home-hero-actions .btn-secondary,
+.home-cta .btn-primary {
+    width: auto;
+    min-width: 140px;
+    text-align: center;
+}
+
+.home-menu-toggle {
+    display: none;
+    border: 1px solid var(--gold-translucent);
+    border-radius: var(--radius-sm);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    padding: 9px 14px;
+    font: inherit;
+    cursor: pointer;
+}
+
+.home-hero {
+    min-height: 620px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.9fr);
+    align-items: center;
+    gap: 48px;
+    padding-top: 76px;
+    padding-bottom: 84px;
+}
+
+.home-hero-copy {
+    max-width: 650px;
+}
+
+.home-hero-copy h1 {
+    margin: 22px 0 16px;
+    font-size: clamp(3.2rem, 7vw, 5.8rem);
+    line-height: 1.02;
+}
+
+.home-hero-lede {
+    max-width: 620px;
+    color: var(--text-primary);
+    font-size: clamp(1.2rem, 2.2vw, 1.55rem);
+    line-height: 1.5;
+}
+
+.home-hero-supporting {
+    max-width: 590px;
+    margin-top: 16px;
+    color: var(--text-muted);
+}
+
+.home-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-top: 30px;
+}
+
+.home-hero-note {
+    margin-top: 18px;
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.home-hero-visual {
+    min-height: 430px;
+    position: relative;
+    display: grid;
+    place-items: center;
+}
+
+.home-orbit {
+    position: absolute;
+    border: 1px solid rgba(212, 175, 55, 0.2);
+    border-radius: 50%;
+}
+
+.home-orbit-outer {
+    width: min(390px, 86vw);
+    aspect-ratio: 1;
+    box-shadow: 0 0 80px rgba(212, 175, 55, 0.08), inset 0 0 70px rgba(212, 175, 55, 0.04);
+}
+
+.home-orbit-inner {
+    width: min(290px, 66vw);
+    aspect-ratio: 1;
+    border-color: rgba(212, 175, 55, 0.35);
+}
+
+.home-ai-mark {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-primary);
+    letter-spacing: 0.18em;
+    font-weight: 700;
+}
+
+.home-ai-mark img {
+    width: 118px;
+    height: 118px;
+    object-fit: contain;
+    margin-bottom: 10px;
+    filter: drop-shadow(0 0 28px rgba(212, 175, 55, 0.28));
+}
+
+.home-ai-mark small {
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+}
+
+.home-float-chip {
+    position: absolute;
+    z-index: 2;
+    padding: 10px 14px;
+    border: var(--glass-border);
+    border-radius: 999px;
+    background: rgba(17, 17, 20, 0.88);
+    box-shadow: var(--shadow-luxury);
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.home-float-chip-top {
+    top: 16%;
+    right: 0;
+}
+
+.home-float-chip-bottom {
+    bottom: 17%;
+    left: 0;
+}
+
+.home-capabilities {
+    padding-top: 50px;
+    padding-bottom: 90px;
+}
+
+.home-section-heading {
+    max-width: 680px;
+    margin: 0 auto 34px;
+    text-align: center;
+}
+
+.home-eyebrow {
+    color: var(--gold-light);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+}
+
+.home-section-heading h2,
+.home-cta h2 {
+    margin: 12px 0;
+    color: var(--text-primary);
+    font-size: clamp(1.8rem, 4vw, 2.6rem);
+    line-height: 1.2;
+}
+
+.home-section-heading p,
+.home-cta p {
+    color: var(--text-muted);
+}
+
+.home-capability-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+}
+
+.home-capability-card {
+    min-height: 210px;
+    padding: 26px;
+    border: var(--glass-border);
+    border-radius: var(--radius-lg);
+    background: linear-gradient(145deg, rgba(22, 22, 26, 0.94), rgba(11, 11, 13, 0.96));
+}
+
+.home-capability-icon {
+    display: inline-grid;
+    width: 42px;
+    height: 42px;
+    place-items: center;
+    margin-bottom: 18px;
+    border: 1px solid var(--gold-translucent);
+    border-radius: 12px;
+    color: var(--gold-light);
+    font-size: 20px;
+}
+
+.home-capability-card h3 {
+    margin-bottom: 8px;
+    color: var(--text-primary);
+    font-size: 17px;
+}
+
+.home-capability-card p {
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.7;
+}
+
+.home-cta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 30px;
+    margin-bottom: 90px;
+    padding: 32px;
+    border: var(--glass-border);
+    border-radius: var(--radius-xl);
+    background: linear-gradient(110deg, rgba(212, 175, 55, 0.11), rgba(17, 17, 20, 0.9) 54%);
+}
+
+.home-footer {
+    border-top: 1px solid var(--gold-translucent);
+    background: rgba(0, 0, 0, 0.24);
+}
+
+.home-footer-inner {
+    min-height: 112px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 22px;
+    padding-top: 22px;
+    padding-bottom: 22px;
+}
+
+.home-footer-brand img {
+    width: auto;
+    height: 38px;
+}
+
+.home-footer-inner p,
+.home-footer-inner small {
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.home-footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    font-size: 12px;
+}
+
+.home-footer-links a {
+    color: var(--text-secondary);
+}
+
+@media (max-width: 760px) {
+    .home-header-inner {
+        width: min(100% - 32px, 1200px);
+        min-height: 72px;
+        flex-wrap: wrap;
+        gap: 0;
+        padding: 10px 0;
+    }
+
+    .home-brand img {
+        height: 40px;
+    }
+
+    .home-menu-toggle {
+        display: block;
+    }
+
+    .home-navigation {
+        display: none;
+        width: 100%;
+        align-items: stretch;
+        flex-direction: column;
+        gap: 12px;
+        padding: 16px 0 4px;
+    }
+
+    .home-navigation.is-open {
+        display: flex;
+    }
+
+    .home-auth-actions {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .home-accessibility-actions {
+        justify-content: flex-start;
+    }
+
+    .home-hero {
+        min-height: 0;
+        grid-template-columns: 1fr;
+        gap: 12px;
+        padding-top: 58px;
+        padding-bottom: 30px;
+    }
+
+    .home-hero-visual {
+        min-height: 350px;
+        grid-row: 1;
+    }
+
+    .home-capability-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .home-capability-card {
+        min-height: 0;
+    }
+
+    .home-cta,
+    .home-footer-inner {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .home-cta {
+        margin-bottom: 54px;
+        padding: 24px;
+    }
+}
+
+/* Msofi AI blue and cyan brand system */
+.home-page,
+.msofi-brand-page,
+.msofi-ai-page {
+    --bg-deep: #f3f8ff;
+    --bg-card: #ffffff;
+    --bg-card-hover: #edf5ff;
+    --text-primary: #102b55;
+    --text-secondary: #385477;
+    --text-muted: #637b9b;
+    --gold-base: #1554bd;
+    --gold-light: #1687e8;
+    --gold-dark: #123f9b;
+    --gold-gradient: linear-gradient(110deg, #123f9b 0%, #1678db 55%, #19b8d5 100%);
+    --gold-translucent: rgba(31, 99, 190, 0.16);
+    --gold-glow: rgba(42, 136, 225, 0.18);
+    --heritage-red: #de4564;
+    --heritage-green: #1b9a79;
+    --error: #c53852;
+    --success: #16876b;
+    --shadow-luxury: 0 18px 48px rgba(27, 74, 133, 0.12);
+    --glass-border: 1px solid rgba(44, 104, 176, 0.14);
+}
+
+.home-page {
+    color: #102b55;
+    background:
+        radial-gradient(ellipse at 82% 18%, rgba(27, 173, 219, 0.12), transparent 34rem),
+        radial-gradient(ellipse at 18% 68%, rgba(58, 119, 222, 0.08), transparent 32rem),
+        #f4f8ff;
+}
+
+.home-page h1,
+.home-page h2,
+.home-page h3,
+.msofi-brand-page h1,
+.msofi-brand-page h2,
+.msofi-brand-page h3,
+.msofi-ai-page h1,
+.msofi-ai-page h2,
+.msofi-ai-page h3,
+.msofi-ai-page h4 {
+    font-family: var(--font-msofi);
+}
+
+.home-header {
+    border-bottom: 1px solid rgba(44, 104, 176, 0.14);
+    background: rgba(255, 255, 255, 0.88);
+    box-shadow: 0 6px 24px rgba(27, 74, 133, 0.05);
+}
+
+.home-header-inner {
+    width: min(1280px, calc(100% - 48px));
+    min-height: 82px;
+}
+
+.home-brand img,
+.home-footer-brand img {
+    height: 54px;
+    width: auto;
+    object-fit: contain;
+}
+
+.home-navigation > a,
+.home-footer-links a {
+    color: #385477;
+    transition: color 160ms ease;
+}
+
+.home-navigation > a:hover,
+.home-footer-links a:hover {
+    color: #145ac1;
+}
+
+.home-navigation .btn-primary,
+.home-hero-actions .btn-primary,
+.home-cta .btn-primary,
+.msofi-brand-page .btn-primary {
+    border: 1px solid #1554bd;
+    background: linear-gradient(110deg, #1647a5, #167ddd 68%, #13aeca);
+    color: #ffffff;
+    box-shadow: 0 8px 20px rgba(24, 94, 185, 0.18);
+}
+
+.home-navigation .btn-secondary,
+.home-hero-actions .btn-secondary,
+.home-accessibility-actions .btn-secondary,
+.msofi-brand-page .btn-secondary {
+    border: 1px solid rgba(40, 100, 177, 0.24);
+    background: #ffffff;
+    color: #164780;
+}
+
+.home-navigation .btn-primary:hover,
+.home-hero-actions .btn-primary:hover,
+.home-cta .btn-primary:hover,
+.msofi-brand-page .btn-primary:hover {
+    background: linear-gradient(110deg, #103d91, #126bc5 68%, #0c9ab7);
+    box-shadow: 0 12px 26px rgba(24, 94, 185, 0.24);
+    transform: translateY(-1px);
+}
+
+.home-navigation .btn-secondary:hover,
+.home-hero-actions .btn-secondary:hover,
+.home-accessibility-actions .btn-secondary:hover,
+.msofi-brand-page .btn-secondary:hover {
+    border-color: #3c88d5;
+    background: #eff7ff;
+}
+
+.home-menu-toggle {
+    border-color: rgba(40, 100, 177, 0.24);
+    background: #ffffff;
+    color: #164780;
+}
+
+.home-hero {
+    min-height: 640px;
+    gap: clamp(32px, 5vw, 72px);
+}
+
+.home-hero-copy h1,
+.msofi-brand-page .gold-text-gradient {
+    background: linear-gradient(105deg, #123f9b 8%, #1678db 58%, #12aeca 100%);
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: #1554bd;
+    text-shadow: none;
+}
+
+.home-hero-copy h1 {
+    font-size: clamp(3rem, 6vw, 5.25rem);
+}
+
+.home-hero-lede {
+    color: #24466f;
+}
+
+.home-hero-supporting,
+.home-hero-note,
+.home-section-heading p,
+.home-cta p {
+    color: #637b9b;
+}
+
+.home-hero-visual {
+    min-height: 480px;
+    border: 1px solid rgba(57, 123, 194, 0.13);
+    border-radius: 36px;
+    background:
+        radial-gradient(circle at 50% 42%, rgba(48, 172, 221, 0.16), transparent 48%),
+        linear-gradient(145deg, rgba(255, 255, 255, 0.96), rgba(233, 244, 255, 0.88));
+    box-shadow: 0 28px 72px rgba(24, 78, 145, 0.12), inset 0 1px 0 #ffffff;
+    overflow: hidden;
+}
+
+.home-brand-art {
+    width: min(88%, 580px);
+    max-height: 420px;
+    object-fit: contain;
+    border-radius: 24px;
+    filter: drop-shadow(0 18px 26px rgba(27, 74, 133, 0.12));
+}
+
+.home-eyebrow {
+    color: #1672cf;
+}
+
+.home-section-heading h2,
+.home-cta h2 {
+    color: #102b55;
+}
+
+.home-capability-card {
+    border: 1px solid rgba(44, 104, 176, 0.13);
+    background: linear-gradient(145deg, #ffffff, #f3f8ff);
+    box-shadow: 0 12px 32px rgba(27, 74, 133, 0.07);
+    transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.home-capability-card:hover {
+    transform: translateY(-3px);
+    border-color: rgba(39, 126, 207, 0.35);
+    box-shadow: 0 18px 40px rgba(27, 74, 133, 0.12);
+}
+
+.home-capability-icon {
+    border-color: rgba(43, 122, 205, 0.2);
+    background: linear-gradient(145deg, #eff7ff, #dff3ff);
+    color: #1466c2;
+}
+
+.home-capability-card h3 {
+    color: #163b68;
+}
+
+.home-capability-card p {
+    color: #637b9b;
+}
+
+.home-cta {
+    border: 1px solid rgba(54, 123, 194, 0.16);
+    background: linear-gradient(110deg, rgba(222, 241, 255, 0.92), rgba(255, 255, 255, 0.96) 62%);
+    box-shadow: 0 18px 48px rgba(27, 74, 133, 0.08);
+}
+
+.home-footer {
+    border-top: 1px solid rgba(44, 104, 176, 0.14);
+    background: rgba(255, 255, 255, 0.76);
+}
+
+.home-footer-inner p,
+.home-footer-inner small {
+    color: #637b9b;
+}
+
+.home-page .splash-screen {
+    background: rgba(244, 248, 255, 0.96);
+}
+
+body.msofi-brand-page {
+    min-height: 100vh;
+    color: #18395f;
+    background:
+        radial-gradient(ellipse at 80% 8%, rgba(22, 166, 218, 0.1), transparent 30rem),
+        #f3f8ff;
+}
+
+.msofi-brand-page .splash-screen {
+    background: rgba(243, 248, 255, 0.96);
+}
+
+.msofi-brand-page .luxury-card {
+    border: 1px solid rgba(42, 100, 171, 0.15);
+    border-color: rgba(42, 100, 171, 0.15) !important;
+    background: rgba(255, 255, 255, 0.96);
+    color: #18395f;
+    box-shadow: 0 18px 48px rgba(27, 74, 133, 0.1);
+}
+
+.msofi-brand-page .luxury-card > div:first-child > a {
+    display: block;
+    width: fit-content;
+    margin: 0 auto;
+}
+
+.msofi-brand-page h1,
+.msofi-brand-page h2,
+.msofi-brand-page h3,
+.msofi-brand-page h4,
+.msofi-brand-page h5,
+.msofi-brand-page p,
+.msofi-brand-page label,
+.msofi-brand-page strong,
+.msofi-brand-page span,
+.msofi-brand-page small {
+    color: #18395f;
+}
+
+.msofi-brand-page p,
+.msofi-brand-page small {
+    color: #637b9b;
+}
+
+.msofi-brand-page a {
+    color: #155dbd;
+}
+
+.msofi-brand-page a:hover {
+    color: #0c8ba9;
+}
+
+.msofi-brand-page .form-control,
+.msofi-brand-page input,
+.msofi-brand-page textarea,
+.msofi-brand-page select {
+    border: 1px solid rgba(42, 100, 171, 0.22);
+    background: #f8fbff;
+    color: #18395f;
+}
+
+.msofi-brand-page .form-control:focus,
+.msofi-brand-page input:focus,
+.msofi-brand-page textarea:focus,
+.msofi-brand-page select:focus {
+    border-color: #2781d2;
+    outline: 3px solid rgba(39, 129, 210, 0.13);
+}
+
+.msofi-brand-page .form-control::placeholder,
+.msofi-brand-page input::placeholder,
+.msofi-brand-page textarea::placeholder {
+    color: #7890ae;
+}
+
+.msofi-brand-page header.luxury-card {
+    background: rgba(255, 255, 255, 0.9);
+    border-bottom-color: rgba(44, 104, 176, 0.14);
+    backdrop-filter: blur(16px);
+}
+
+.msofi-brand-page footer {
+    border-top-color: rgba(44, 104, 176, 0.14) !important;
+    color: #637b9b !important;
+}
+
+.msofi-brand-page [style*="color: #000"],
+.msofi-brand-page [style*="color:#000"] {
+    color: #18395f !important;
+}
+
+.msofi-brand-page [style*="background: #000"],
+.msofi-brand-page [style*="background:#000"] {
+    background: linear-gradient(120deg, #eaf5ff, #d9efff) !important;
+}
+
+.msofi-brand-page [style*="background: rgba(0,0,0"] {
+    background: rgba(36, 104, 170, 0.08) !important;
+}
+
+.msofi-brand-page [style*="border-color: rgba(212, 175, 55"] {
+    border-color: rgba(42, 100, 171, 0.2) !important;
+}
+
+.msofi-brand-page .btn-primary,
+.msofi-brand-page .btn-primary:hover {
+    color: #ffffff !important;
+}
+
+.msofi-brand-page .btn-secondary,
+.msofi-brand-page .btn-secondary:hover {
+    color: #164780 !important;
+}
+
+.msofi-brand-page .btn-primary:focus-visible,
+.msofi-brand-page .btn-secondary:focus-visible {
+    outline: 3px solid rgba(39, 129, 210, 0.28);
+    outline-offset: 2px;
+}
+
+.msofi-brand-page #profile-cover-img {
+    opacity: 0.18 !important;
+}
+
+.msofi-ai-page,
+.msofi-ai-page * {
+    --bg-deep: #f3f8ff;
+    --bg-card: #ffffff;
+    --bg-card-hover: #edf5ff;
+    --text-primary: #102b55;
+    --text-secondary: #385477;
+    --text-muted: #637b9b;
+    --gold-base: #1554bd;
+    --gold-light: #1687e8;
+    --gold-dark: #123f9b;
+    --gold-gradient: linear-gradient(110deg, #123f9b 0%, #1678db 55%, #19b8d5 100%);
+    --gold-translucent: rgba(31, 99, 190, 0.16);
+    --gold-glow: rgba(42, 136, 225, 0.18);
+    --heritage-red: #de4564;
+    --heritage-green: #1b9a79;
+    --error: #c53852;
+    --success: #16876b;
+    --shadow-luxury: 0 12px 34px rgba(27, 74, 133, 0.1);
+    --glass-border: 1px solid rgba(44, 104, 176, 0.14);
+}
+
+.msofi-ai-page {
+    color: #18395f !important;
+    background: #f4f8ff !important;
+}
+
+.msofi-ai-page .msofi-topbar,
+.msofi-ai-page .msofi-topbar *,
+.msofi-ai-page .msofi-topbar-menu,
+.msofi-ai-page .msofi-topbar-dropdown,
+.msofi-ai-page .msofi-topbar-menu-action,
+.msofi-ai-page .msofi-topbar-mode-button,
+.msofi-ai-page .msofi-topbar-title-label,
+.msofi-ai-page .msofi-topbar-mode-caret,
+.msofi-ai-page .msofi-topbar-menu-btn,
+.msofi-ai-page .msofi-composer-icon-button,
+.msofi-ai-page .msofi-sidebar-link,
+.msofi-ai-page .msofi-sidebar-link-label,
+.msofi-ai-page .msofi-sidebar-profile-meta,
+.msofi-ai-page .msofi-sidebar-profile-trigger,
+.msofi-ai-page .msofi-sidebar-collapse-btn,
+.msofi-ai-page .conversation-history-section,
+.msofi-ai-page .conversation-history-title-only,
+.msofi-ai-page .conversation-history-empty,
+.msofi-ai-page .conversation-history-subtitle,
+.msofi-ai-page .conversation-history-count,
+.msofi-ai-page .ai-bubble-label,
+.msofi-ai-page .ai-message-action,
+.msofi-ai-page .typing-dot,
+.msofi-ai-page .msofi-toast-title,
+.msofi-ai-page .msofi-toast-body,
+.msofi-ai-page .msofi-modal-title,
+.msofi-ai-page .msofi-account-link,
+.msofi-ai-page .msofi-account-form label,
+.msofi-ai-page label,
+.msofi-ai-page small,
+.msofi-ai-page p,
+.msofi-ai-page h1,
+.msofi-ai-page h2,
+.msofi-ai-page h3,
+.msofi-ai-page h4,
+.msofi-ai-page h5,
+.msofi-ai-page h6,
+.msofi-ai-page strong,
+.msofi-ai-page .ai-message-body,
+.msofi-ai-page .ai-response-stream,
+.msofi-ai-page .ai-markdown-paragraph,
+.msofi-ai-page .ai-code-block,
+.msofi-ai-page a {
+    color: #18395f !important;
+    text-shadow: none !important;
+}
+
+.msofi-ai-page .msofi-topbar,
+.msofi-ai-page .msofi-sidebar-panel,
+.msofi-ai-page .msofi-sidebar-profile-footer,
+.msofi-ai-page .msofi-composer-panel,
+.msofi-ai-page .msofi-modal-card,
+.msofi-ai-page .msofi-toast,
+.msofi-ai-page .msofi-account-card,
+.msofi-ai-page .msofi-topbar-menu,
+.msofi-ai-page .msofi-topbar-dropdown,
+.msofi-ai-page .msofi-topbar-menu-action,
+.msofi-ai-page .msofi-topbar-button,
+.msofi-ai-page .msofi-sidebar-link,
+.msofi-ai-page .msofi-sidebar-collapse-btn,
+.msofi-ai-page .conversation-history-row,
+.msofi-ai-page .conversation-history-title-only.active,
+.msofi-ai-page .ai-message-bubble,
+.msofi-ai-page .msofi-chat-composer-shell,
+.msofi-ai-page .msofi-account-form input,
+.msofi-ai-page .msofi-account-form textarea,
+.msofi-ai-page .form-control,
+.msofi-ai-page .conversation-search-input,
+.msofi-ai-page .msofi-scroll-to-bottom-btn {
+    background: #ffffff !important;
+    border-color: rgba(40, 100, 177, 0.18) !important;
+    box-shadow: 0 8px 24px rgba(27, 74, 133, 0.07);
+    color: #18395f !important;
+}
+
+.msofi-ai-page .msofi-topbar {
+    border-bottom: 1px solid rgba(44, 104, 176, 0.13);
+    box-shadow: 0 5px 22px rgba(27, 74, 133, 0.055);
+    background: rgba(255, 255, 255, 0.94) !important;
+    backdrop-filter: blur(16px);
+}
+
+.msofi-ai-page .msofi-topbar-title-label {
+    color: #123f83 !important;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+}
+
+.msofi-ai-page .msofi-topbar-mode-button,
+.msofi-ai-page .msofi-topbar-button,
+.msofi-ai-page .msofi-topbar-menu-btn,
+.msofi-ai-page .msofi-sidebar-search,
+.msofi-ai-page .msofi-sidebar-collapse-btn {
+    border: 1px solid rgba(39, 112, 190, 0.18) !important;
+    background: #f4f9ff !important;
+    color: #1b568f !important;
+    transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+}
+
+.msofi-ai-page .msofi-topbar-button:hover,
+.msofi-ai-page .msofi-topbar-mode-button:hover,
+.msofi-ai-page .msofi-topbar-menu-btn:hover,
+.msofi-ai-page .msofi-sidebar-search:hover,
+.msofi-ai-page .msofi-sidebar-collapse-btn:hover,
+.msofi-ai-page .msofi-sidebar-link:hover,
+.msofi-ai-page .msofi-sidebar-link:focus-visible {
+    background: #e8f4ff !important;
+    border-color: rgba(39, 112, 190, 0.38) !important;
+    color: #104c91 !important;
+}
+
+.msofi-ai-page .msofi-topbar-menu,
+.msofi-ai-page .msofi-topbar-dropdown {
+    border: 1px solid rgba(44, 104, 176, 0.16);
+    border-radius: 16px;
+}
+
+.msofi-ai-page .msofi-topbar-menu-action:hover,
+.msofi-ai-page .msofi-topbar-menu-action:focus-visible {
+    background: #eff7ff !important;
+}
+
+.msofi-ai-page .msofi-sidebar-panel,
+.msofi-ai-page .msofi-sidebar-panel * {
+    color: #23486f !important;
+}
+
+.msofi-ai-page .msofi-sidebar-panel {
+    border-right: 1px solid rgba(44, 104, 176, 0.14);
+    background: linear-gradient(180deg, #ffffff 0%, #f5f9ff 100%) !important;
+    box-shadow: 8px 0 30px rgba(27, 74, 133, 0.06);
+}
+
+.msofi-ai-page .msofi-sidebar-header {
+    border-bottom-color: rgba(44, 104, 176, 0.13);
+}
+
+.msofi-ai-page .msofi-sidebar-brand-logo {
+    width: 120px;
+    height: 76px;
+    object-fit: contain;
+}
+
+.msofi-ai-page .msofi-sidebar-link {
+    border: 1px solid transparent;
+    border-radius: 12px;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+.msofi-ai-page .msofi-sidebar-link.is-active,
+.msofi-ai-page .msofi-sidebar-link[aria-current="page"] {
+    border-color: rgba(46, 124, 201, 0.18);
+    background: linear-gradient(105deg, #eaf4ff, #effaff) !important;
+    color: #124e96 !important;
+}
+
+.msofi-ai-page .msofi-sidebar-profile-footer {
+    border-top-color: rgba(44, 104, 176, 0.13);
+}
+
+.msofi-ai-page .msofi-sidebar-profile-avatar,
+.msofi-ai-page .msofi-account-photo-preview {
+    border-color: rgba(41, 126, 204, 0.3) !important;
+    background: linear-gradient(145deg, #e5f2ff, #dff7ff) !important;
+    color: #1455a0 !important;
+}
+
+.msofi-ai-page .conversation-history-count {
+    background: #eaf3ff !important;
+    border: 1px solid rgba(39, 112, 190, 0.14) !important;
+    color: #1c5eaa !important;
+}
+
+.msofi-ai-page .conversation-search-input,
+.msofi-ai-page .msofi-account-form input,
+.msofi-ai-page .msofi-account-form textarea,
+.msofi-ai-page .msofi-topbar-dropdown .form-control {
+    background: #f7fbff !important;
+    color: #18395f !important;
+}
+
+.msofi-ai-page .conversation-search-input::placeholder,
+.msofi-ai-page #chat-text-input::placeholder,
+.msofi-ai-page .form-control::placeholder {
+    color: #7a91ad !important;
+}
+
+.msofi-ai-page .msofi-chat-composer-shell {
+    border: 1px solid rgba(42, 108, 181, 0.18) !important;
+    border-radius: 24px;
+    background: #ffffff !important;
+    box-shadow: 0 12px 34px rgba(27, 74, 133, 0.1);
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.msofi-ai-page .msofi-chat-composer-shell:focus-within {
+    border-color: rgba(25, 117, 204, 0.5) !important;
+    box-shadow: 0 0 0 4px rgba(42, 136, 225, 0.1), 0 14px 36px rgba(27, 74, 133, 0.11);
+}
+
+.msofi-ai-page .msofi-composer-panel {
+    border-top: 1px solid rgba(44, 104, 176, 0.13);
+    background: rgba(247, 250, 255, 0.96) !important;
+    box-shadow: 0 -12px 32px rgba(27, 74, 133, 0.07);
+    backdrop-filter: blur(14px);
+}
+
+.msofi-ai-page .msofi-composer-icon-button {
+    border: 1px solid transparent;
+    border-radius: 12px;
+    background: #eef6ff !important;
+    color: #1762ad !important;
+    transition: background 150ms ease, color 150ms ease, transform 150ms ease;
+}
+
+.msofi-ai-page .msofi-composer-icon-button:hover,
+.msofi-ai-page .msofi-composer-icon-button:focus-visible {
+    background: #deefff !important;
+    color: #104c91 !important;
+    transform: translateY(-1px);
+}
+
+.msofi-ai-page #composer-image-mode-btn[aria-pressed="true"] {
+    border-color: rgba(32, 117, 194, 0.32);
+    background: linear-gradient(145deg, #dceeff, #dff8ff) !important;
+    color: #104c91 !important;
+}
+
+.msofi-ai-page .msofi-composer-icon-button svg,
+.msofi-ai-page .msofi-composer-icon-button svg path,
+.msofi-ai-page .msofi-composer-send-btn svg,
+.msofi-ai-page .msofi-composer-send-btn svg path {
+    color: currentColor;
+    fill: currentColor;
+}
+
+.msofi-ai-page #composer-search-btn svg,
+.msofi-ai-page #composer-search-btn svg path,
+.msofi-ai-page #composer-image-mode-btn svg rect,
+.msofi-ai-page #composer-image-mode-btn svg path {
+    fill: none !important;
+    stroke: currentColor;
+}
+
+.msofi-ai-page #composer-image-mode-btn svg circle {
+    fill: currentColor !important;
+    stroke: none;
+}
+
+.msofi-ai-page .msofi-composer-send-btn,
+.msofi-ai-page .msofi-composer-send-btn:disabled {
+    border: 0 !important;
+    background: linear-gradient(140deg, #174fae, #167edd 72%, #10aeca) !important;
+    color: #ffffff !important;
+    box-shadow: 0 7px 18px rgba(27, 98, 182, 0.2);
+}
+
+.msofi-ai-page .msofi-composer-send-btn:hover:not(:disabled) {
+    background: linear-gradient(140deg, #103f98, #116dc9 72%, #0994b3) !important;
+    transform: translateY(-1px);
+}
+
+.msofi-ai-page .msofi-composer-send-btn:disabled {
+    opacity: 0.58;
+}
+
+.msofi-ai-page #chat-text-input,
+.msofi-ai-page .msofi-chat-textarea {
+    color: #18395f !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+.msofi-ai-page .msofi-composer-panel .btn-primary {
+    background: linear-gradient(140deg, #174fae, #167edd 72%, #10aeca) !important;
+    color: #ffffff !important;
+}
+
+.msofi-ai-page .ai-message-bubble {
+    border: 1px solid rgba(44, 104, 176, 0.12) !important;
+    border-radius: 18px;
+    background: #ffffff !important;
+    box-shadow: 0 8px 22px rgba(27, 74, 133, 0.055);
+}
+
+.msofi-ai-page .ai-message-bubble-user {
+    border-color: rgba(53, 128, 203, 0.15) !important;
+    background: linear-gradient(140deg, #eaf4ff, #f0faff) !important;
+}
+
+.msofi-ai-page .ai-message-bubble-assistant {
+    background: #ffffff !important;
+}
+
+.msofi-ai-page .ai-bubble-label,
+.msofi-ai-page .conversation-history-subtitle,
+.msofi-ai-page .conversation-history-empty,
+.msofi-ai-page .msofi-toast-body {
+    color: #657f9f !important;
+}
+
+.msofi-ai-page .ai-message-action {
+    border: 1px solid rgba(40, 100, 177, 0.18) !important;
+    border-radius: 10px;
+    background: #f3f8ff !important;
+    color: #315a82 !important;
+}
+
+.msofi-ai-page .ai-message-action:hover,
+.msofi-ai-page .ai-message-action.is-selected {
+    border-color: rgba(39, 112, 190, 0.36) !important;
+    background: #e6f3ff !important;
+    color: #1455a0 !important;
+}
+
+.msofi-ai-page .typing-dot {
+    background: #2082d2 !important;
+    box-shadow: 0 0 10px rgba(32, 130, 210, 0.22);
+}
+
+.msofi-ai-page #welcome-message-card {
+    max-width: min(640px, 100%);
+    margin: auto !important;
+    padding: clamp(22px, 4vw, 38px);
+    border: 1px solid rgba(44, 104, 176, 0.12);
+    border-radius: 28px;
+    background: linear-gradient(145deg, #ffffff, #f3f9ff);
+    box-shadow: 0 18px 50px rgba(27, 74, 133, 0.09);
+}
+
+.msofi-ai-page #welcome-message-card .msofi-welcome-art {
+    width: min(310px, 75vw) !important;
+    max-height: 210px;
+    height: auto !important;
+    margin: 0 auto 22px;
+    object-fit: contain;
+    border-radius: 20px;
+    filter: drop-shadow(0 12px 20px rgba(27, 74, 133, 0.1));
+}
+
+.msofi-ai-page #welcome-message-card h2 {
+    margin: 0 0 12px;
+    font-size: clamp(24px, 4vw, 32px);
+    letter-spacing: -0.025em;
+}
+
+.msofi-ai-page #welcome-message-card p {
+    max-width: 480px;
+    margin: 0 auto;
+    color: #637b9b !important;
+    line-height: 1.75 !important;
+}
+
+.msofi-ai-page .msofi-about-art {
+    width: min(320px, 100%);
+    max-height: 210px;
+    margin: 0 auto 20px;
+    object-fit: contain;
+    border-radius: 18px;
+    background: #f3f8ff;
+}
+
+.msofi-ai-page .msofi-modal-overlay {
+    background: rgba(11, 34, 69, 0.38) !important;
+    backdrop-filter: blur(8px);
+}
+
+.msofi-ai-page .msofi-modal-card,
+.msofi-ai-page .msofi-account-card {
+    border: 1px solid rgba(44, 104, 176, 0.17) !important;
+    border-radius: 22px;
+    background: #ffffff !important;
+    box-shadow: 0 28px 80px rgba(12, 39, 77, 0.2);
+}
+
+.msofi-ai-page .msofi-toast {
+    border: 1px solid rgba(44, 104, 176, 0.16) !important;
+    border-radius: 16px;
+    background: #ffffff !important;
+    box-shadow: 0 12px 32px rgba(27, 74, 133, 0.12);
+}
+
+.msofi-ai-page .msofi-toast-icon {
+    background: #e9f4ff !important;
+    color: #155dbd !important;
+}
+
+.msofi-ai-page .msofi-account-form input,
+.msofi-ai-page .msofi-account-form textarea {
+    border: 1px solid rgba(42, 100, 171, 0.2) !important;
+    border-radius: 12px;
+    background: #f8fbff !important;
+    color: #18395f !important;
+}
+
+.msofi-ai-page .msofi-scroll-to-bottom-btn {
+    border: 1px solid rgba(40, 100, 177, 0.18);
+    background: #ffffff !important;
+    color: #1762ad !important;
+    box-shadow: 0 10px 24px rgba(27, 74, 133, 0.14);
+}
+
+.msofi-ai-page .msofi-sidebar-backdrop {
+    background: rgba(11, 34, 69, 0.38);
+    backdrop-filter: blur(3px);
+}
+
+@media (max-width: 1024px) {
+    .msofi-ai-page .msofi-sidebar-panel {
+        border-right: 1px solid rgba(44, 104, 176, 0.17) !important;
+        background: linear-gradient(180deg, #ffffff, #f1f7ff) !important;
+        box-shadow: 18px 0 48px rgba(12, 39, 77, 0.18);
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel,
+    .msofi-ai-page .msofi-sidebar-panel * {
+        color: #23486f !important;
+        font-weight: inherit !important;
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel .msofi-sidebar-header,
+    .msofi-ai-page .msofi-sidebar-panel .msofi-sidebar-nav,
+    .msofi-ai-page .msofi-sidebar-panel .conversation-history-section,
+    .msofi-ai-page .msofi-sidebar-panel .msofi-sidebar-profile-footer {
+        border-color: rgba(44, 104, 176, 0.13) !important;
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel .msofi-sidebar-search,
+    .msofi-ai-page .msofi-sidebar-panel .msofi-sidebar-collapse-btn {
+        border: 1px solid rgba(39, 112, 190, 0.2) !important;
+        border-radius: 12px;
+        background: #f2f8ff !important;
+        color: #175b9e !important;
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel.mobile-open .msofi-sidebar-link,
+    .msofi-ai-page.mobile-sidebar-open .msofi-sidebar-panel .msofi-sidebar-link {
+        border-radius: 12px;
+        color: #23486f !important;
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel.mobile-open .msofi-sidebar-link:hover,
+    .msofi-ai-page.mobile-sidebar-open .msofi-sidebar-panel .msofi-sidebar-link:hover {
+        background: #e6f3ff !important;
+    }
+
+    .msofi-ai-page .msofi-composer-panel {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+    }
+
+    .msofi-ai-page .msofi-chat-composer-shell {
+        gap: 6px;
+        padding: 7px 8px;
+    }
+
+    .msofi-ai-page .msofi-composer-actions {
+        gap: 4px;
+    }
+
+    .msofi-ai-page #composer-search-btn,
+    .msofi-ai-page #composer-image-mode-btn,
+    .msofi-ai-page #voice-input-btn,
+    .msofi-ai-page .msofi-composer-send-btn {
+        width: 38px;
+        min-width: 38px;
+        height: 38px;
+        min-height: 38px;
+        padding: 8px;
+    }
+
+    .msofi-ai-page #chat-text-input {
+        min-width: 55px;
+    }
+
+    .home-hero {
+        min-height: 0;
+    }
+}
+
+@media (max-width: 760px) {
+    .home-header-inner {
+        width: calc(100% - 32px);
+    }
+
+    .home-navigation.is-open {
+        padding: 18px 0 6px;
+    }
+
+    .home-navigation.is-open > a {
+        padding: 8px 2px;
+    }
+
+    .home-navigation.is-open .home-auth-actions,
+    .home-navigation.is-open .home-accessibility-actions {
+        width: 100%;
+    }
+
+    .home-navigation.is-open .home-auth-actions .btn-primary,
+    .home-navigation.is-open .home-auth-actions .btn-secondary {
+        width: 100%;
+    }
+
+    .home-hero-visual {
+        min-height: 0;
+        padding: 22px 10px;
+        border-radius: 26px;
+    }
+
+    .home-brand-art {
+        width: min(94%, 480px);
+        max-height: 330px;
+    }
+
+    .home-hero-copy h1 {
+        font-size: clamp(2.7rem, 12vw, 4.2rem);
+    }
+
+    .home-hero-actions .btn-primary,
+    .home-hero-actions .btn-secondary,
+    .home-cta .btn-primary {
+        width: 100%;
+    }
+
+    .msofi-brand-page main {
+        padding-top: 24px !important;
+        padding-bottom: 36px !important;
+    }
+
+    .msofi-brand-page .luxury-card {
+        padding: 26px 20px !important;
+    }
+
+    .msofi-brand-page header.luxury-card {
+        padding: 12px 16px !important;
+    }
+}
+
+@media (max-width: 420px) {
+    .home-header-inner {
+        width: calc(100% - 24px);
+    }
+
+    .home-brand img {
+        height: 44px;
+    }
+
+    .home-menu-toggle {
+        padding: 8px 11px;
+    }
+
+    .msofi-ai-page .msofi-topbar {
+        padding: 10px 12px;
+    }
+
+    .msofi-ai-page .msofi-topbar-right {
+        justify-content: flex-start;
+    }
+
+    .msofi-ai-page .msofi-topbar-button {
+        min-width: 0;
+        padding: 0 10px;
+    }
+
+    .msofi-ai-page .msofi-composer-panel {
+        padding-right: 10px;
+        padding-left: 10px;
+    }
+
+    .msofi-ai-page .msofi-composer-actions {
+        gap: 2px;
+    }
+
+    .msofi-ai-page #composer-search-btn,
+    .msofi-ai-page #composer-image-mode-btn,
+    .msofi-ai-page #voice-input-btn,
+    .msofi-ai-page .msofi-composer-send-btn {
+        width: 34px;
+        min-width: 34px;
+        height: 36px;
+        min-height: 36px;
+        padding: 7px;
+    }
+
+    .msofi-ai-page #attachment-menu-trigger {
+        width: 36px;
+        min-width: 36px;
+        height: 36px;
+        min-height: 36px;
+    }
+}
+
+.auth-password-field {
+    position: relative;
+}
+
+.auth-password-field input {
+    padding-right: 68px !important;
+}
+
+.auth-password-toggle {
+    position: absolute;
+    top: 50%;
+    right: 10px;
+    transform: translateY(-50%);
+    border: 0;
+    border-radius: 8px;
+    padding: 6px 8px;
+    background: transparent;
+    color: #155dbd;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.auth-password-toggle:hover,
+.auth-password-toggle:focus-visible {
+    background: #eaf4ff;
+    outline: 2px solid rgba(39, 129, 210, 0.24);
+}
+
+.msofi-account-created {
+    margin: 0;
+    color: #637b9b;
+}
+
+.msofi-profile-save-error {
+    border: 1px solid rgba(197, 56, 82, 0.24);
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: #fff3f5;
+    color: #a52b45;
+    font-size: 13px;
+}
+
+.msofi-ai-page .msofi-account-actions-inline a {
+    display: inline-flex;
+    flex: 1;
+    min-width: 120px;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+}
+
+.msofi-ai-page .msofi-account-photo-preview {
+    flex: 0 0 72px;
+}
+
+.msofi-ai-page .msofi-modal-card {
+    max-height: min(90vh, 880px);
+    overflow-y: auto;
 }

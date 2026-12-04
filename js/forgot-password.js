@@ -6,7 +6,7 @@
 // Dependencies: js/supabase.js
 // =====================================================================
 
-import { supabase } from './supabase.js';
+import { supabase, getAuthRedirectPath } from './supabase.js';
 
 document.addEventListener('DOMContentLoaded', () => {
     // Dismiss Recovery Page Loader
@@ -14,6 +14,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Initialize Event Bindings
     setupRecoveryFlow();
+    preserveReturnDestination();
 });
 
 // ==========================================
@@ -82,7 +83,7 @@ function setupRecoveryFlow() {
 
             // Trigger reset link email generation
             const { error } = await supabase.auth.resetPasswordForEmail(email, {
-                redirectTo: `${window.location.origin}/pages/reset-password.html`
+                redirectTo: `${window.location.origin}/pages/reset-password.html?next=${encodeURIComponent(getAuthRedirectPath())}`
             });
 
             if (error) throw error;
@@ -96,6 +97,15 @@ function setupRecoveryFlow() {
             const submitBtn = form.querySelector('button[type="submit"]');
             submitBtn.textContent = 'Send Reset Link';
             submitBtn.disabled = false;
+        }
+
+        function preserveReturnDestination() {
+            if (!new URLSearchParams(window.location.search).has('next')) return;
+            document.querySelectorAll('a[href="login.html"]').forEach((link) => {
+                const target = new URL(link.href, window.location.href);
+                target.searchParams.set('next', getAuthRedirectPath());
+                link.href = target.toString();
+            });
         }
     });
 }

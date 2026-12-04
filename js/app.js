@@ -1,13 +1,12 @@
 // =====================================================================
 // GENIUS MALAWI - MAIN APP CORE CONTROLLER
 // Location: js/app.js
-// Purpose: Controls initialization events, handles dynamic session injection,
-//          manages the 10s Super Admin sequence, implements English-only Voice search,
-//          governs accessibility profiles, and populates directory updates.
+// Purpose: Synchronizes authentication, homepage navigation, accessibility,
+//          responsive state, and the secure Super Admin access sequence.
 // Dependencies: js/supabase.js
 // =====================================================================
 
-import { supabase, authAPI } from './supabase.js';
+import { supabase, authAPI, buildLoginUrl } from './supabase.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
     // 1. Initial State Sync
@@ -17,12 +16,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     initializeResponsiveState();
     
     // 2. Event Registrations
-    setupUniversalSearch();
-    setupVoiceSearch();
+    setupHomepageNavigation();
     setupAdminConsoleTrigger();
     setupAccessibilityToggles();
     setupResponsiveListeners();
-    await populateSystemFeeds();
 });
 
 // ==========================================
@@ -37,7 +34,6 @@ function dismissSplashScreen() {
         }, 800); 
     }
 }
-
 function syncModalBodyLock() {
     const visibleModal = document.querySelector('.splash-screen:not(.hidden)');
     document.body.classList.toggle('modal-open', !!visibleModal);
@@ -81,6 +77,39 @@ function setupResponsiveListeners() {
     } else if (typeof orientationQuery.addListener === 'function') {
         orientationQuery.addListener(onViewportChange);
     }
+}
+function setupHomepageNavigation() {
+    const menuToggle = document.getElementById('home-menu-toggle');
+    const navigation = document.getElementById('home-navigation');
+
+    if (menuToggle && navigation) {
+        menuToggle.addEventListener('click', () => {
+            const isExpanded = menuToggle.getAttribute('aria-expanded') === 'true';
+            menuToggle.setAttribute('aria-expanded', String(!isExpanded));
+            navigation.classList.toggle('is-open', !isExpanded);
+        });
+
+        navigation.addEventListener('click', (event) => {
+            if (event.target instanceof Element && event.target.closest('a')) {
+                menuToggle.setAttribute('aria-expanded', 'false');
+                navigation.classList.remove('is-open');
+            }
+        });
+    }
+
+    document.querySelectorAll('a[href*="pages/msofi-ai.html"]').forEach((link) => {
+        link.addEventListener('click', async (event) => {
+            event.preventDefault();
+            const target = new URL(link.href, window.location.href);
+            try {
+                const session = await authAPI.checkSession(false);
+                window.location.assign(session ? target.href : buildLoginUrl(target.pathname));
+            } catch (error) {
+                console.error('Unable to verify the Msofi AI session:', error);
+                window.location.assign(buildLoginUrl(target.pathname));
+            }
+        });
+    });
 }
 
 // ==========================================
@@ -143,7 +172,6 @@ async function synchronizeUserAuthState() {
         console.error('Error synchronizing active user auth profile:', err.message);
     }
 }
-
 // ==========================================
 // 3. ACCESSIBILITY ARCHITECTURE CONTEXTS
 // ==========================================
@@ -221,85 +249,7 @@ function setupAccessibilityToggles() {
     }
 }
 
-// ==========================================
-// 4. UNIVERSAL & VOICE SEARCH ENGINE CONTROLLERS
-// ==========================================
-function setupUniversalSearch() {
-    const searchForm = document.getElementById('universal-search-form');
-    const searchInput = document.getElementById('search-input');
-
-    if (searchForm && searchInput) {
-        searchForm.addEventListener('submit', (e) => {
-            e.preventDefault();
-            const inputValue = searchInput.value;
-            if (typeof inputValue === 'string') {
-                const query = inputValue.trim();
-                if (query.length > 0) {
-                    // Route directly to integrated search module
-                    window.location.href = `pages/search.html?q=${encodeURIComponent(query)}`;
-                }
-            }
-        });
-    }
-}
-
-function setupVoiceSearch() {
-    const voiceBtn = document.getElementById('voice-search-btn');
-    const searchInput = document.getElementById('search-input');
-
-    if (!voiceBtn || !searchInput) return;
-
-    const setVoiceButtonState = (state, label) => {
-        voiceBtn.classList.toggle('is-listening', state === 'listening');
-        voiceBtn.classList.toggle('is-error', state === 'error');
-        voiceBtn.setAttribute('aria-label', label);
-        voiceBtn.setAttribute('title', label);
-    };
-
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-        voiceBtn.style.display = 'none';
-        return;
-    }
-
-    const recognition = new SpeechRecognition();
-    recognition.continuous = false;
-    recognition.lang = 'en-US'; // English-Only processing as mandated
-    recognition.interimResults = false;
-
-    recognition.onstart = () => {
-        setVoiceButtonState('listening', 'Listening for voice search');
-    };
-
-    recognition.onerror = (e) => {
-        console.error('Speech recognition error event:', e.error);
-        setVoiceButtonState('error', 'Search using voice');
-    };
-
-    recognition.onend = () => {
-        setVoiceButtonState('idle', 'Search using voice');
-    };
-
-    recognition.onresult = (event) => {
-        if (event && event.results && event.results[0] && event.results[0][0]) {
-            const transcript = event.results[0][0].transcript;
-            if (typeof transcript === 'string') {
-                searchInput.value = transcript;
-                const searchForm = document.getElementById('universal-search-form');
-                if (searchForm) {
-                    searchForm.dispatchEvent(new Event('submit'));
-                }
-            }
-        }
-    };
-
-    voiceBtn.addEventListener('click', () => {
-        recognition.start();
-    });
-}
-
-// ==========================================
-// 5. HIDDEN SECURE SUPER ADMIN LISTENER (CTRL + SHIFT + A FOR 10 SECS)
+// 4. HIDDEN SECURE SUPER ADMIN LISTENER (CTRL + SHIFT + A FOR 10 SECS)
 // ==========================================
 function setupAdminConsoleTrigger() {
     let adminTimer = null;
@@ -421,82 +371,5 @@ function setupAdminConsoleTrigger() {
                 alert(err.message);
             }
         });
-    }
-}
-
-// ==========================================
-// 6. DYNAMIC REVENUE FEED & DYNAMIC METRICS
-// ==========================================
-async function populateSystemFeeds() {
-    const trendingContainer = document.getElementById('trending-container');
-    const recommendedContainer = document.getElementById('recommended-container');
-
-    try {
-        // Fetch premium approved listings
-        const { data: listings, error: listErr } = await supabase
-            .from('marketplace_listings')
-            .select('id, title, price, category')
-            .eq('status', 'approved')
-            .is('deleted_at', null)
-            .order('views_count', { ascending: false })
-            .limit(3);
-
-        if (listErr) throw listErr;
-
-        if (trendingContainer) {
-            if (Array.isArray(listings) && listings.length > 0) {
-                trendingContainer.innerHTML = listings.map(item => {
-                    const itemId = typeof item.id === 'string' ? item.id : '';
-                    const rawTitle = typeof item.title === 'string' ? item.title : 'Market Item';
-                    const rawPrice = typeof item.price === 'string' || typeof item.price === 'number' ? parseFloat(item.price) : 0;
-                    
-                    const priceFormatted = isNaN(rawPrice) ? '0' : rawPrice.toLocaleString();
-                    const titleSafe = rawTitle.replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-                    return `
-                        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid rgba(255,255,255,0.05);">
-                            <a href="pages/marketplace.html?id=${itemId}" style="font-size:14px; font-weight:600; color:var(--text-primary);">${titleSafe}</a>
-                            <span style="font-size:13px; color:var(--gold-base); font-weight:700;">MWK ${priceFormatted}</span>
-                        </div>
-                    `;
-                }).join('');
-            } else {
-                trendingContainer.innerHTML = `<p style="font-size:13px; color:var(--text-muted);">No listings currently featured. Discover products on our Marketplace!</p>`;
-            }
-        }
-
-        // Fetch curated recommended news highlights
-        const { data: news, error: newsErr } = await supabase
-            .from('news_articles')
-            .select('id, title, category')
-            .is('deleted_at', null)
-            .order('created_at', { ascending: false })
-            .limit(3);
-
-        if (newsErr) throw newsErr;
-
-        if (recommendedContainer) {
-            if (Array.isArray(news) && news.length > 0) {
-                recommendedContainer.innerHTML = news.map(article => {
-                    const articleId = typeof article.id === 'string' ? article.id : '';
-                    const rawTitle = typeof article.title === 'string' ? article.title : 'News Article';
-                    const rawCategory = typeof article.category === 'string' ? article.category : 'General';
-                    
-                    const titleSafe = rawTitle.replace(/</g, "&lt;").replace(/>/g, "&gt;");
-                    const categorySafe = rawCategory.replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-                    return `
-                        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid rgba(255,255,255,0.05);">
-                            <a href="pages/news.html?id=${articleId}" style="font-size:14px; font-weight:600; color:var(--text-primary);">${titleSafe}</a>
-                            <span class="badge badge-verified" style="font-size:10px;">${categorySafe}</span>
-                        </div>
-                    `;
-                }).join('');
-            } else {
-                recommendedContainer.innerHTML = `<p style="font-size:13px; color:var(--text-muted);">Browse our modules to tailor future recommendations.</p>`;
-            }
-        }
-    } catch (err) {
-        console.warn('Error fetching dynamic platform updates:', err.message);
     }
 }

@@ -1,18 +1,37 @@
-const CACHE_VERSION = '2026.1.7';
+const CACHE_VERSION = '2026.1.11';
 const CACHE_NAME = `geniusmw-${CACHE_VERSION}`;
 const CACHE_ASSETS = [
     '/',
     '/index.html',
     '/manifest.json',
-    '/css/style.css?v=2026.1.7',
-    '/pages/media.html?v=2026.1.7',
-    '/js/media.js?v=2026.1.7',
-    '/js/app.js?v=2026.1.7',
-    '/js/advertising.js?v=2026.1.7',
-    '/js/pwa-install.js?v=2026.1.7',
-    '/js/version-check.js?v=2026.1.7',
-    '/assets/Icon.png?v=2026.1.7',
-    '/assets/Logo.png?v=2026.1.7'
+    '/pages/msofi-ai.html',
+    '/pages/login.html',
+    '/pages/register.html',
+    '/pages/profile.html',
+    '/pages/payments.html',
+    '/pages/support.html',
+    '/pages/forgot-password.html',
+    '/pages/reset-password.html',
+    '/css/style.css?v=2026.1.11',
+    '/js/app.js?v=2026.1.10',
+    '/js/supabase.js',
+    '/js/env.js',
+    '/js/msofi-ai.js?v=2026.1.11',
+    '/js/msofi-gateway.js',
+    '/js/login.js?v=2026.1.10',
+    '/js/register.js?v=2026.1.10',
+    '/js/profile.js?v=2.0.2',
+    '/js/payments.js?v=2.0.2',
+    '/js/support.js?v=2.0.2',
+    '/js/forgot-password.js?v=2026.1.10',
+    '/js/reset-password.js?v=2026.1.10',
+    '/js/pwa-install.js?v=2026.1.8',
+    '/js/version-check.js?v=2026.1.8',
+    '/assets/Icon.png?v=2026.1.8',
+    '/assets/Icon.png?v=2',
+    '/assets/Logo.png?v=2026.1.8',
+    '/assets/Logo.png?v=2',
+    '/assets/Icon.png?v=2026.1.9'
 ];
 
 self.addEventListener('install', (event) => {

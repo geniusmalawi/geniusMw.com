@@ -4,16 +4,16 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=5.0">
     <title>Login - Genius Malawi</title>
-    <meta name="description" content="Securely log in to your Genius Malawi account. Connect, trade, find employment, access AI services, and stream media.">
+    <meta name="description" content="Securely log in to your Genius Malawi account to use Msofi AI and manage your profile.">
     
     <!-- Favicon Links -->
     <link rel="icon" type="image/png" href="../assets/Icon.png?v=2">
     <link rel="apple-touch-icon" href="../assets/Icon.png?v=2">
     
     <!-- Stylesheets -->
-    <link rel="stylesheet" href="../css/style.css?v=2.0.2">
+    <link rel="stylesheet" href="../css/style.css?v=2026.1.11">
 </head>
-<body style="display: flex; flex-direction: column; min-height: 100vh;">
+<body class="msofi-brand-page" style="display: flex; flex-direction: column; min-height: 100vh;">
 
     <!-- ==========================================
          1. ANIMATED SPLASH SCREEN / LOADER
@@ -32,10 +32,10 @@
         <div class="luxury-card" style="width: 100%; max-width: 480px; padding: 40px 32px;">
             <div style="text-align: center; margin-bottom: 32px;">
                 <a href="/">
-                    <img src="../assets/Logo.png" alt="Genius Malawi Logo" style="height: 60px; width: auto; margin-bottom: 16px;">
+                    <img src="../assets/Logo.png" alt="Msofi AI" style="height: 60px; width: auto; margin-bottom: 16px;">
                 </a>
                 <h1 style="font-size: 24px; margin-bottom: 8px;">Access Your Account</h1>
-                <p style="color: var(--text-muted); font-size: 14px;">Connecting Malawi. Empowering Every Dream.</p>
+                <p style="color: var(--text-muted); font-size: 14px;">Sign in to continue to your Msofi AI workspace.</p>
             </div>
 
             <!-- Login Method Toggle Tabs -->
@@ -56,9 +56,12 @@
                 <div class="form-group" style="position: relative;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                         <label class="form-label" for="login-password" style="margin-bottom: 0;">Password</label>
-                        <a href="forgot-password.html" style="font-size: 12px; color: var(--gold-light);">Forgot?</a>
+                        <a href="forgot-password.html" data-preserve-next style="font-size: 12px; color: var(--gold-light);">Forgot?</a>
                     </div>
-                    <input type="password" id="login-password" class="form-control" autocomplete="current-password" required>
+                    <div class="auth-password-field">
+                        <input type="password" id="login-password" class="form-control" autocomplete="current-password" required>
+                        <button type="button" class="auth-password-toggle" data-password-toggle="login-password" aria-label="Show password" aria-pressed="false">Show</button>
+                    </div>
                 </div>
                 <button type="submit" class="btn-primary" style="width: 100%; margin-top: 12px;">Sign In Securely</button>
             </form>
@@ -105,8 +108,8 @@
 
             <!-- Platform Invitation Link -->
             <div style="text-align: center; margin-top: 32px; font-size: 14px;">
-                <span style="color: var(--text-muted);">New to the super platform?</span>
-                <a href="register.html" style="font-weight: 600; margin-left: 6px;">Register Here</a>
+                <span style="color: var(--text-muted);">New to Msofi AI?</span>
+                <a href="register.html" data-preserve-next style="font-weight: 600; margin-left: 6px;">Register Here</a>
             </div>
         </div>
     </main>
@@ -117,6 +120,6 @@
     </footer>
 
     <!-- Scripts -->
-    <script type="module" src="../js/login.js?v=2.0.2"></script>
+    <script type="module" src="../js/login.js?v=2026.1.10"></script>
 </body>
 </html>

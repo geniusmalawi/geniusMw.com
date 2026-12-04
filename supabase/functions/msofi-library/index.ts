@@ -1,301 +1,1046 @@
-// =====================================================================
-// GENIUS MALAWI - MSOFI LIBRARY GATEWAY
-// Location: supabase/functions/msofi-library/index.ts
-// Purpose: Connects Msofi AI to the public MEBV Library page and returns
-//          structured book results with thumbnails and download links.
-// =====================================================================
-
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { embedTexts, toVectorLiteral } from "../_shared/library_embeddings.ts";
 
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
+const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") || "";
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const MEBV_SUPABASE_URL = Deno.env.get("MEBV_SUPABASE_URL") || "";
 const MEBV_SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("MEBV_SUPABASE_SERVICE_ROLE_KEY") || "";
-const mebvClient = createClient(
-  MEBV_SUPABASE_URL,
-  MEBV_SUPABASE_SERVICE_ROLE_KEY
-);
-
+const GOOGLE_SERVICE_ACCOUNT_JSON = Deno.env.get("GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON") || "";
+const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY") || "";
+const EMBEDDING_MODEL = Deno.env.get("MSOFI_EMBEDDING_MODEL") || "gemini-embedding-001";
+const VECTOR_DIMENSIONS = 768;
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_PDF_PAGES = 250;
+const MAX_EXTRACTED_CHARS = 1_500_000;
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const DRIVE_API = "https://www.googleapis.com/drive/v3";
 const ALLOWED_ORIGINS = new Set([
-  'http://127.0.0.1:5500',
-  'http://localhost:5500',
-  'https://geniusmalawi.com',
-  'https://www.geniusmalawi.com'
+  "http://127.0.0.1:5500",
+  "http://localhost:5500",
+  "https://geniusmalawi.com",
+  "https://www.geniusmalawi.com",
 ]);
 
-function getCorsHeaders(origin: string | null) {
-  const requestOrigin = typeof origin === 'string' ? origin : '';
-  const isAllowedOrigin = requestOrigin && (
-    ALLOWED_ORIGINS.has(requestOrigin) ||
-    requestOrigin.includes('geniusmalawi.com') ||
-    requestOrigin.includes('127.0.0.1') ||
-    requestOrigin.includes('localhost')
-  );
+const supabaseAdmin = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
+  ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+  : null;
+const mebvClient = MEBV_SUPABASE_URL && MEBV_SUPABASE_SERVICE_ROLE_KEY
+  ? createClient(MEBV_SUPABASE_URL, MEBV_SUPABASE_SERVICE_ROLE_KEY)
+  : null;
 
-  return {
-    'Access-Control-Allow-Origin': isAllowedOrigin ? requestOrigin : '*',
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Vary': 'Origin'
+type AuthenticatedUser = {
+  id: string;
+  email?: string;
+};
+
+type DocumentSection = {
+  pageNumber: number | null;
+  text: string;
+};
+
+type LibraryDocument = {
+  id: string;
+  drive_file_id: string;
+  title: string;
+  visibility: "public" | "private";
+  current_revision: string | null;
+  status: string;
+  source_modified_at: string | null;
+  source_checksum: string | null;
+};
+
+function corsHeaders(origin: string | null) {
+  const headers: Record<string, string> = {
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
   };
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  }
+  return headers;
 }
 
-function buildJsonResponse(payload: unknown, status = 200, origin: string | null = null) {
+function jsonResponse(payload: unknown, status: number, origin: string | null) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
-      ...getCorsHeaders(origin),
-      'Content-Type': 'application/json'
-    }
+      ...corsHeaders(origin),
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
   });
 }
 
-function normalizeCategory(raw: string) {
-  const value = String(raw || '').trim();
-  if (!value) return 'Library';
-  const lowered = value.toLowerCase();
-  if (lowered.includes('past')) return 'Past Papers';
-  if (lowered.includes('nursing')) return 'Nursing';
-  if (lowered.includes('novel')) return 'Novels';
-  if (lowered.includes('primary')) return 'Primary Books';
-  if (lowered.includes('msce')) return 'MSCE';
-  if (lowered.includes('jce')) return 'JCE';
-  if (lowered.includes('primary')) return 'Primary Books';
-  return value;
+function getServiceClient() {
+  if (!supabaseAdmin) {
+    throw new Error("Supabase service configuration is unavailable.");
+  }
+  return supabaseAdmin;
 }
 
-function normalizeSearchText(value: string) {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function extractKeywords(value: string) {
-  return normalizeSearchText(value)
-    .split(' ')
-    .filter(Boolean)
-    .filter((word) => word.length > 1);
-}
-
-function buildSearchText(record: Record<string, unknown>) {
-  const title = String(record.title || record.name || '').trim();
-  const description = String(record.description || '').trim();
-  const category = String(record.category || record.subject || '').trim();
-  const subject = String(record.subject || '').trim();
-  const className = String(record.class || record.form || record.level || '').trim();
-
-  return [title, description, category, subject, className].join(' ');
-}
-
-function scoreMatch(record: Record<string, unknown>, query: string) {
-  const normalizedQuery = normalizeSearchText(query);
-  const normalizedText = normalizeSearchText(buildSearchText(record));
-  const queryTerms = extractKeywords(normalizedQuery);
-  const textTerms = extractKeywords(normalizedText);
-
-  if (!normalizedQuery) return 0;
-
-  let score = 0;
-  if (normalizedText.includes(normalizedQuery)) score += 20;
-
-  for (const term of queryTerms) {
-    if (normalizedText.includes(term)) score += 8;
-    if (textTerms.includes(term)) score += 6;
+async function authenticate(req: Request): Promise<AuthenticatedUser> {
+  const authorization = req.headers.get("Authorization");
+  if (!authorization?.startsWith("Bearer ")) {
+    throw new Error("Authentication required.");
+  }
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    throw new Error("Supabase authentication is not configured.");
   }
 
-  for (const term of queryTerms) {
-    if (term.length >= 3) {
-      const prefixMatches = textTerms.filter((item) => item.startsWith(term) || term.startsWith(item));
-      score += prefixMatches.length * 2;
-    }
+  const response = await fetch(`${SUPABASE_URL.replace(/\/$/, "")}/auth/v1/user`, {
+    headers: { Authorization: authorization, apikey: SUPABASE_ANON_KEY },
+  });
+  if (!response.ok) {
+    throw new Error("Your session is invalid or expired. Please sign in again.");
   }
-
-  if (queryTerms.length > 1) {
-    const matchedTerms = queryTerms.filter((term) => normalizedText.includes(term));
-    score += matchedTerms.length * 3;
-  }
-
-  const synonyms = {
-    bio: ['biology'],
-    biology: ['bio'],
-    form: ['forms', 'form4', 'form4s', 'f4', 'four'],
-    four: ['4', 'f4', 'form4']
-  };
-
-  for (const [key, aliases] of Object.entries(synonyms)) {
-    if (queryTerms.includes(key) && aliases.some((alias) => normalizedText.includes(alias))) {
-      score += 4;
-    }
-  }
-
-  return score;
+  const user = await response.json();
+  if (!user?.id) throw new Error("The authenticated user could not be verified.");
+  return { id: String(user.id), email: user.email };
 }
 
-function normalizeBookRecord(record: Record<string, unknown>) {
-  const title = String(record.title || record.name || 'Untitled resource').trim();
-  const category = normalizeCategory(String(record.category || record.subject || 'Library').trim());
-  const description = String(record.description || 'Downloadable educational resource').trim();
-  const thumbnail = String(record.cover_url || record.thumbnail || record.image_url || '').trim();
-  const downloadUrl = String(record.download_url || record.file_url || record.url || '').trim();
-  const fileSize = String(record.file_size || record.size || '').trim();
-  const downloadsCount = record.downloads_count ? String(record.downloads_count) : '';
-
-  return {
-    title,
-    category,
-    description,
-    thumbnail,
-    file_size: fileSize || downloadsCount || 'Not listed',
-    download_url: downloadUrl,
-    source: 'Supabase books catalog'
-  };
+async function requireSuperAdmin(user: AuthenticatedUser) {
+  const { data, error } = await getServiceClient()
+    .from("profiles")
+    .select("role, account_status")
+    .eq("id", user.id)
+    .maybeSingle();
+  if (error) throw new Error(`Unable to verify administrator access: ${error.message}`);
+  if (data?.role !== "super_admin" || data.account_status === "suspended") {
+    throw new Error("Super Admin access is required for library indexing.");
+  }
 }
 
-async function verifyBooksTableAccess() {
+function getDriveFileId(rawUrl: unknown) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
   try {
-    const { data, error } = await mebvClient
-      .from('books')
-      .select('id,title')
-      .limit(5);
-
-    const payload = (data as Array<Record<string, unknown>> | null) || [];
-    const firstFiveTitles = payload.map((item) => String(item.title || '').trim()).filter(Boolean).slice(0, 5);
-
-    if (error) {
-      return {
-        ok: false,
-        reachedSupabase: true,
-        status: 500,
-        totalRowsReturned: payload.length,
-        firstFiveTitles,
-        error: {
-          message: error.message,
-          details: error.details,
-          hint: error.hint,
-          code: error.code
-        },
-        reason: error.message
-      };
-    }
-
-    return {
-      ok: true,
-      reachedSupabase: true,
-      status: 200,
-      totalRowsReturned: payload.length,
-      firstFiveTitles,
-      error: null,
-      reason: null
-    };
-  } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : String(err);
-    return {
-      ok: false,
-      reachedSupabase: false,
-      status: 500,
-      totalRowsReturned: 0,
-      firstFiveTitles: [],
-      error: {
-        message: errorMessage,
-        details: null,
-        hint: null,
-        code: null
-      },
-      reason: `MEBV books verification threw: ${errorMessage}`
-    };
+    const url = new URL(rawUrl.trim());
+    const host = url.hostname.toLowerCase();
+    if (!["drive.google.com", "docs.google.com"].includes(host)) return null;
+    const pathMatch = url.pathname.match(/\/(?:file\/d|document\/d|spreadsheets\/d|presentation\/d)\/([a-zA-Z0-9_-]+)/);
+    const id = pathMatch?.[1] || url.searchParams.get("id");
+    return id && /^[a-zA-Z0-9_-]{10,}$/.test(id) ? id : null;
+  } catch {
+    return null;
   }
 }
 
-async function fetchBooksFromCatalog(query: string) {
-  const { data, error } = await mebvClient
-    .from('books')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(300);
+function normalizeCatalogRecord(record: Record<string, unknown>) {
+  const url = String(
+    record.download_url || record.file_url || record.fileUrl || record.url || record.external_url || "",
+  ).trim();
+  const driveFileId = getDriveFileId(url);
+  if (!driveFileId) return null;
+  const visibilityValue = String(record.visibility || "").toLowerCase();
+  const statusValue = String(record.status || "").toLowerCase();
+  const explicitPublic = [record.is_public, record.is_published, record.public, record.published]
+    .find((value) => typeof value === "boolean");
+  const visibility = typeof explicitPublic === "boolean"
+    ? (explicitPublic ? "public" : "private")
+      : visibilityValue === "public" || visibilityValue === "private"
+        ? visibilityValue
+        : statusValue === "published"
+          ? "public"
+          : statusValue === "draft" || statusValue === "private"
+            ? "private"
+            : null;
+  return {
+    source_book_id: record.id == null ? null : String(record.id),
+    source_catalog_updated_at: record.updated_at || record.created_at || null,
+    drive_file_id: driveFileId,
+    title: String(record.title || record.name || "Untitled resource").trim().slice(0, 300),
+    description: String(record.description || record.summary || "").trim().slice(0, 4000),
+    subject: String(record.subject || record.category || "").trim().slice(0, 160),
+    level: String(record.class || record.form || record.level || "").trim().slice(0, 100),
+    category: String(record.category || record.type || "Library").trim().slice(0, 100),
+    visibility,
+  };
+}
 
-  if (error) {
-    throw new Error(`MEBV Supabase catalog request failed: ${error.message}`);
+function base64Encode(bytes: Uint8Array) {
+  let binary = "";
+  const stride = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += stride) {
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + stride, bytes.length)));
+  }
+  return btoa(binary);
+}
+
+function base64UrlEncode(value: string | Uint8Array) {
+  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+  return base64Encode(bytes).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+function pemToArrayBuffer(pem: string) {
+  const base64 = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
+  const decoded = atob(base64);
+  const bytes = new Uint8Array(decoded.length);
+  for (let i = 0; i < decoded.length; i += 1) bytes[i] = decoded.charCodeAt(i);
+  return bytes.buffer;
+}
+
+let cachedDriveToken: { value: string; expiresAt: number } | null = null;
+
+async function getDriveAccessToken() {
+  if (cachedDriveToken && cachedDriveToken.expiresAt > Date.now() + 60_000) {
+    return cachedDriveToken.value;
+  }
+  if (!GOOGLE_SERVICE_ACCOUNT_JSON) {
+    throw new Error("Google Drive indexing is not configured. Set GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON on the Edge Function.");
   }
 
-  const payload = (data as Array<Record<string, unknown>> | null) || [];
-  const normalized = payload.map((record) => ({
-    ...normalizeBookRecord(record),
-    searchText: buildSearchText(record)
+  const account = JSON.parse(GOOGLE_SERVICE_ACCOUNT_JSON);
+  if (!account.client_email || !account.private_key) {
+    throw new Error("The Google Drive service-account configuration is incomplete.");
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = `${base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.${base64UrlEncode(JSON.stringify({
+    iss: account.client_email,
+    scope: "https://www.googleapis.com/auth/drive.readonly",
+    aud: GOOGLE_TOKEN_URL,
+    iat: now,
+    exp: now + 3600,
+  }))}`;
+  const signingKey = await crypto.subtle.importKey(
+    "pkcs8",
+    pemToArrayBuffer(account.private_key),
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    signingKey,
+    new TextEncoder().encode(unsigned),
+  ));
+  const assertion = `${unsigned}.${base64UrlEncode(signature)}`;
+  const tokenResponse = await fetch(GOOGLE_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion,
+    }),
+  });
+  const tokenPayload = await tokenResponse.json();
+  if (!tokenResponse.ok || !tokenPayload.access_token) {
+    throw new Error(`Google Drive authorization failed: ${tokenPayload.error_description || tokenPayload.error || tokenResponse.status}`);
+  }
+  cachedDriveToken = {
+    value: tokenPayload.access_token,
+    expiresAt: Date.now() + Number(tokenPayload.expires_in || 3600) * 1000,
+  };
+  return cachedDriveToken.value;
+}
+
+async function driveRequest(fileId: string, exportMimeType?: string) {
+  const token = await getDriveAccessToken();
+  const endpoint = exportMimeType
+    ? `${DRIVE_API}/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(exportMimeType)}`
+    : `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
+  const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) {
+    const details = await response.text().catch(() => "");
+    throw new Error(`Google Drive could not read this file (${response.status}): ${details.slice(0, 240)}`);
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Google Drive returned an empty document response.");
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalBytes += value.length;
+    if (totalBytes > MAX_FILE_BYTES) {
+      await reader.cancel();
+      throw new Error("This document is larger than the 25 MB indexing limit.");
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return { bytes };
+}
+
+async function getDriveMetadata(fileId: string) {
+  const token = await getDriveAccessToken();
+  const response = await fetch(
+    `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,modifiedTime,md5Checksum&supportsAllDrives=true`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const payload = await response.json();
+  if (!response.ok) {
+    throw new Error(`Google Drive metadata lookup failed (${response.status}): ${payload.error?.message || "access denied"}`);
+  }
+  if (Number(payload.size || 0) > MAX_FILE_BYTES) {
+    throw new Error("This document is larger than the 25 MB indexing limit.");
+  }
+  return payload;
+}
+
+function csvToRows(csv: string) {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < csv.length; i += 1) {
+    const char = csv[i];
+    if (char === '"' && quoted && csv[i + 1] === '"') {
+      field += '"';
+      i += 1;
+    } else if (char === '"') {
+      quoted = !quoted;
+    } else if (char === "," && !quoted) {
+      row.push(field);
+      field = "";
+    } else if ((char === "\n" || char === "\r") && !quoted) {
+      if (char === "\r" && csv[i + 1] === "\n") i += 1;
+      row.push(field);
+      if (row.some((cell) => cell.trim())) rows.push(row);
+      row = [];
+      field = "";
+    } else {
+      field += char;
+    }
+  }
+  row.push(field);
+  if (row.some((cell) => cell.trim())) rows.push(row);
+  return rows;
+}
+
+function splitIntoSections(text: string, pageNumber: number | null): DocumentSection[] {
+  const normalized = text.replace(/\u0000/g, "").replace(/\r\n?/g, "\n").trim();
+  if (!normalized) return [];
+  const sections: DocumentSection[] = [];
+  const maxChars = 3600;
+  const overlap = 240;
+  let start = 0;
+  while (start < normalized.length) {
+    let end = Math.min(start + maxChars, normalized.length);
+    if (end < normalized.length) {
+      const boundary = normalized.lastIndexOf("\n", end);
+      if (boundary > start + maxChars * 0.6) end = boundary;
+    }
+    const content = normalized.slice(start, end).trim();
+    if (content) sections.push({ pageNumber, text: content });
+    if (end >= normalized.length) break;
+    start = Math.max(start + 1, end - overlap);
+  }
+  return sections;
+}
+
+async function extractPdfSections(bytes: Uint8Array) {
+  const pdfjs = await import("npm:pdfjs-dist@4.10.38/legacy/build/pdf.mjs");
+  const pdf = await pdfjs.getDocument({ data: bytes, disableWorker: true, useWorkerFetch: false }).promise;
+  if (pdf.numPages > MAX_PDF_PAGES) {
+    throw new Error(`This PDF has ${pdf.numPages} pages. The indexing limit is ${MAX_PDF_PAGES} pages.`);
+  }
+
+  const pageTexts: Array<{ pageNumber: number; text: string }> = [];
+  const missingTextPages: number[] = [];
+  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+    const page = await pdf.getPage(pageNumber);
+    const textContent = await page.getTextContent();
+    const pageText = textContent.items
+      .map((item: { str?: string }) => item.str || "")
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    pageTexts.push({ pageNumber, text: pageText });
+    if (pageText.length < 24) missingTextPages.push(pageNumber);
+  }
+
+  let ocrPages = new Map<number, string>();
+  if (missingTextPages.length) {
+    const extractedPages = await extractScannedPdfWithGemini(bytes, pdf.numPages, missingTextPages);
+    ocrPages = new Map(extractedPages.map((page) => [page.pageNumber!, page.text]));
+  }
+  return pageTexts.flatMap((page) =>
+    splitIntoSections(page.text || ocrPages.get(page.pageNumber) || "", page.pageNumber)
+  );
+}
+
+async function extractScannedPdfWithGemini(
+  bytes: Uint8Array,
+  pageCount: number,
+  targetPages: number[],
+): Promise<DocumentSection[]> {
+  if (!GEMINI_API_KEY) {
+    throw new Error("The PDF has no searchable text. Configure GEMINI_API_KEY to OCR scanned pages.");
+  }
+  if (targetPages.length > 40) {
+    throw new Error("Scanned PDF OCR is limited to 40 pages per document. This file has too many pages without searchable text.");
+  }
+  if (bytes.length > 18 * 1024 * 1024) {
+    throw new Error("Scanned PDF OCR is limited to 18 MB per file.");
+  }
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{
+          role: "user",
+          parts: [
+            { text: `Transcribe the readable text from these PDF pages exactly: ${targetPages.join(", ")}. Return JSON only as {"pages":[{"page":1,"text":"..."}]}. Include every requested page number exactly once; use an empty string for pages with no readable text. Do not summarize, infer, or add facts. The PDF has ${pageCount} pages.` },
+            { inlineData: { mimeType: "application/pdf", data: base64Encode(bytes) } },
+          ],
+        }],
+        generationConfig: { responseMimeType: "application/json", temperature: 0, maxOutputTokens: 8192 },
+      }),
+    },
+  );
+  const payload = await response.json();
+  if (!response.ok) {
+    throw new Error(`Scanned PDF OCR failed: ${payload.error?.message || response.status}`);
+  }
+  const rawText = payload.candidates?.[0]?.content?.parts?.find((part: { text?: string }) => part.text)?.text;
+  if (!rawText) throw new Error("Scanned PDF OCR returned no extracted text.");
+  let parsed: { pages?: Array<{ page?: number; text?: string }> };
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new Error("Scanned PDF OCR returned an unreadable page index.");
+  }
+  const pages = (parsed.pages || [])
+    .filter((page) => Number.isInteger(page.page) && targetPages.includes(page.page!))
+    .map((page) => ({ pageNumber: page.page!, text: String(page.text || "") }));
+  const pageNumbers = new Set(pages.map((page) => page.pageNumber));
+  if (pageNumbers.size !== targetPages.length) {
+    throw new Error("Scanned PDF OCR did not return a result for every scanned page; indexing was stopped to avoid incomplete results.");
+  }
+  if (!pages.some((page) => page.text.trim())) throw new Error("Scanned PDF OCR could not find readable document text.");
+  return pages;
+}
+
+async function extractDocumentSections(fileId: string, metadata: Record<string, unknown>) {
+  const mimeType = String(metadata.mimeType || "");
+  let exportMimeType: string | undefined;
+  if (mimeType === "application/vnd.google-apps.document") exportMimeType = "text/plain";
+  if (mimeType === "application/vnd.google-apps.presentation") exportMimeType = "application/pdf";
+  if (mimeType === "application/vnd.google-apps.spreadsheet") exportMimeType = "text/csv";
+  const { bytes } = await driveRequest(fileId, exportMimeType);
+  let sections: DocumentSection[] = [];
+
+  if (mimeType === "application/pdf" || exportMimeType === "application/pdf") {
+    sections = await extractPdfSections(bytes);
+  } else if (mimeType === "application/vnd.google-apps.spreadsheet" || exportMimeType === "text/csv") {
+    const rows = csvToRows(new TextDecoder().decode(bytes));
+    sections = rows.map((row, index) => ({
+      pageNumber: null,
+      text: `Sheet row ${index + 1}: ${row.join(" | ")}`,
+    })).filter((section) => section.text.length > 12);
+  } else if (
+    mimeType === "application/vnd.google-apps.document" ||
+    mimeType === "text/plain" ||
+    mimeType === "text/markdown"
+  ) {
+    sections = splitIntoSections(new TextDecoder().decode(bytes), null);
+  } else {
+    throw new Error(`Unsupported document type for indexing: ${mimeType || "unknown MIME type"}. Use PDF or Google Docs, Slides, or Sheets.`);
+  }
+
+  const totalChars = sections.reduce((total, section) => total + section.text.length, 0);
+  if (!sections.length || totalChars < 40) {
+    throw new Error("No usable text was extracted from this document.");
+  }
+  if (totalChars > MAX_EXTRACTED_CHARS) {
+    throw new Error("Extracted text exceeds the 1.5 MB indexing limit.");
+  }
+  return { bytes, sections };
+}
+
+async function listCatalogBooks() {
+  if (!mebvClient) throw new Error("The MEBV catalog connection is not configured.");
+  const records: Array<Record<string, unknown>> = [];
+  const pageSize = 500;
+  for (let offset = 0; offset < 50_000; offset += pageSize) {
+    const { data, error } = await mebvClient
+      .from("books")
+      .select("*")
+      .order("created_at", { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) throw new Error(`MEBV catalog sync failed: ${error.message}`);
+    const page = (data || []) as Array<Record<string, unknown>>;
+    records.push(...page);
+    if (page.length < pageSize) break;
+    if (offset + pageSize >= 50_000) {
+      throw new Error("The catalog exceeded the 50,000-record safety limit. Sync the catalog in smaller batches.");
+    }
+  }
+  return records;
+}
+
+async function enqueueIndexJob(documentId: string) {
+  const { error } = await getServiceClient().from("library_index_jobs").insert({
+    job_type: "index_document",
+    document_id: documentId,
+    status: "queued",
+  });
+  if (error && error.code !== "23505") throw new Error(`Unable to queue document indexing: ${error.message}`);
+}
+
+async function syncCatalog() {
+  const client = getServiceClient();
+  const records = await listCatalogBooks();
+  const catalogSourceIds = new Set<string>();
+  let queued = 0;
+  let skipped = 0;
+
+  for (const record of records) {
+    const document = normalizeCatalogRecord(record);
+    if (!document) {
+      skipped += 1;
+      continue;
+    }
+    if (document.source_book_id) catalogSourceIds.add(document.source_book_id);
+
+    const sourceInactive = record.active === false || record.is_active === false;
+    const lookup = client.from("library_documents").select("id, drive_file_id, current_revision");
+    const { data: existing, error: lookupError } = document.source_book_id
+      ? await lookup.eq("source_book_id", document.source_book_id).maybeSingle()
+      : await lookup.eq("drive_file_id", document.drive_file_id).maybeSingle();
+    if (lookupError) throw new Error(`Unable to find catalog document ${document.title}: ${lookupError.message}`);
+
+    if (sourceInactive) {
+      if (existing) {
+        const { error } = await client.from("library_documents")
+          .update({ visibility: "private", updated_at: new Date().toISOString() })
+          .eq("id", existing.id);
+        if (error) throw new Error(`Unable to hide inactive document ${document.title}: ${error.message}`);
+      }
+      skipped += 1;
+      continue;
+    }
+
+    let documentId: string;
+    if (existing) {
+      const sourceChanged = existing.drive_file_id !== document.drive_file_id;
+      const { visibility, ...catalogFields } = document;
+      const update = {
+        ...catalogFields,
+        ...(visibility ? { visibility } : {}),
+        updated_at: new Date().toISOString(),
+        ...(sourceChanged ? {
+          current_revision: null,
+          content_sha256: null,
+          source_checksum: null,
+          source_modified_at: null,
+          section_count: 0,
+          status: "queued",
+          indexed_at: null,
+          error_message: null,
+        } : {}),
+      };
+      const { data, error } = await client.from("library_documents")
+        .update(update)
+        .eq("id", existing.id)
+        .select("id")
+        .single();
+      if (error) throw new Error(`Unable to update catalog document ${document.title}: ${error.message}`);
+      documentId = data.id;
+      if (sourceChanged) {
+        const { error: deleteError } = await client.from("library_document_chunks").delete().eq("document_id", existing.id);
+        if (deleteError) throw new Error(`Unable to remove the previous document index: ${deleteError.message}`);
+      }
+    } else {
+      const { data, error } = await client.from("library_documents")
+        .insert({ ...document, visibility: document.visibility || "private" })
+        .select("id")
+        .single();
+      if (error) throw new Error(`Unable to store catalog document ${document.title}: ${error.message}`);
+      documentId = data.id;
+    }
+    await enqueueIndexJob(documentId);
+    queued += 1;
+  }
+
+  if (records.length) {
+    const obsoleteIds: string[] = [];
+    for (let offset = 0; offset < 50_000; offset += 500) {
+      const { data, error } = await client.from("library_documents")
+        .select("id, source_book_id")
+        .not("source_book_id", "is", null)
+        .range(offset, offset + 499);
+      if (error) throw new Error(`Unable to check for removed catalog documents: ${error.message}`);
+      const documents = data || [];
+      obsoleteIds.push(...documents
+        .filter((document: { source_book_id: string }) => !catalogSourceIds.has(document.source_book_id))
+        .map((document: { id: string }) => document.id));
+      if (documents.length < 500) break;
+      if (offset + 500 >= 50_000) {
+        throw new Error("The indexed library exceeded the 50,000-document catalog reconciliation limit.");
+      }
+    }
+    for (let offset = 0; offset < obsoleteIds.length; offset += 100) {
+      const { error } = await client.from("library_documents")
+        .update({ visibility: "private", updated_at: new Date().toISOString() })
+        .in("id", obsoleteIds.slice(offset, offset + 100));
+      if (error) throw new Error(`Unable to hide removed catalog documents: ${error.message}`);
+    }
+  }
+  return { catalog_records: records.length, queued, skipped };
+}
+
+async function saveIndexedRevision(
+  document: LibraryDocument,
+  metadata: Record<string, unknown>,
+  sections: DocumentSection[],
+  bytes: Uint8Array,
+) {
+  const client = getServiceClient();
+  const sourceHash = String(metadata.md5Checksum || "");
+  const { data: current, error: currentError } = await client
+    .from("library_documents")
+    .select("drive_file_id, content_sha256, current_revision, source_modified_at, source_checksum")
+    .eq("id", document.id)
+    .single();
+  if (currentError) throw new Error(`Unable to read existing document index: ${currentError.message}`);
+  if (current.drive_file_id !== document.drive_file_id) {
+    throw new Error("The catalog source changed during indexing. Queue the document again.");
+  }
+  if (
+    current.current_revision &&
+    String(current.source_modified_at || "") === String(metadata.modifiedTime || "") &&
+    String(current.source_checksum || "") === sourceHash
+  ) {
+    const { data, error } = await client.from("library_documents").update({
+      status: "indexed",
+      error_message: null,
+      updated_at: new Date().toISOString(),
+    }).eq("id", document.id).eq("drive_file_id", document.drive_file_id).select("id").maybeSingle();
+    if (error) throw new Error(`Unable to update document index status: ${error.message}`);
+    if (!data) throw new Error("The catalog source changed during indexing. Queue the document again.");
+    return;
+  }
+
+  const chunks = sections.flatMap((section, index) => {
+    const pieces = splitIntoSections(section.text, section.pageNumber);
+    return pieces.map((piece) => ({
+      sectionNumber: index + 1,
+      pageNumber: piece.pageNumber,
+      text: piece.text,
+    }));
+  });
+  const embeddings = await embedTexts(
+    chunks.map((chunk) => chunk.text),
+    "RETRIEVAL_DOCUMENT",
+    GEMINI_API_KEY,
+    EMBEDDING_MODEL,
+  );
+  const revisionId = crypto.randomUUID();
+  const rows = chunks.map((chunk, index) => ({
+    document_id: document.id,
+    revision_id: revisionId,
+    section_number: index + 1,
+    page_number: chunk.pageNumber,
+    content: chunk.text,
+    embedding: toVectorLiteral(embeddings[index]),
   }));
+  const oldRevision = current.current_revision;
 
-  const scored = normalized
-    .map((item) => ({ ...item, score: scoreMatch(item as Record<string, unknown>, query) }))
-    .filter((item) => item.score > 0 || !query)
-    .sort((a, b) => b.score - a.score);
+  for (let offset = 0; offset < rows.length; offset += 100) {
+    const { error } = await client.from("library_document_chunks").insert(rows.slice(offset, offset + 100));
+    if (error) {
+      await client.from("library_document_chunks").delete().eq("document_id", document.id).eq("revision_id", revisionId);
+      throw new Error(`Unable to store document search sections: ${error.message}`);
+    }
+  }
 
-  return scored.slice(0, 5);
+  const { data: published, error: updateError } = await client.from("library_documents").update({
+    current_revision: revisionId,
+    content_sha256: await crypto.subtle.digest("SHA-256", bytes).then((hash) =>
+      Array.from(new Uint8Array(hash)).map((byte) => byte.toString(16).padStart(2, "0")).join("")
+    ),
+    source_modified_at: metadata.modifiedTime || null,
+    source_checksum: sourceHash || null,
+    mime_type: String(metadata.mimeType || ""),
+    section_count: rows.length,
+    indexed_at: new Date().toISOString(),
+    status: "indexed",
+    error_message: null,
+    updated_at: new Date().toISOString(),
+  }).eq("id", document.id).eq("drive_file_id", document.drive_file_id).select("id").maybeSingle();
+  if (updateError || !published) {
+    await client.from("library_document_chunks").delete().eq("document_id", document.id).eq("revision_id", revisionId);
+    if (updateError) throw new Error(`Unable to publish the document index: ${updateError.message}`);
+    throw new Error("The catalog source changed during indexing. Queue the document again.");
+  }
+
+  if (oldRevision) {
+    const { error } = await client.from("library_document_chunks")
+      .delete().eq("document_id", document.id).neq("revision_id", revisionId);
+    if (error) console.warn("Could not remove an outdated library index revision:", error.message);
+  }
+}
+
+async function processIndexJob(job: Record<string, unknown>) {
+  const client = getServiceClient();
+  if (job.job_type === "sync_catalog") {
+    return await syncCatalog();
+  }
+
+  const { data: document, error } = await client
+    .from("library_documents")
+    .select("id, drive_file_id, title, visibility, current_revision, status, source_modified_at, source_checksum")
+    .eq("id", job.document_id)
+    .single();
+  if (error || !document) throw new Error(`Unable to load the queued document: ${error?.message || "not found"}`);
+  const metadata = await getDriveMetadata(document.drive_file_id);
+  if (
+    document.current_revision &&
+    String(document.source_modified_at || "") === String(metadata.modifiedTime || "") &&
+    String(document.source_checksum || "") === String(metadata.md5Checksum || "")
+  ) {
+    const { data: unchanged, error: unchangedError } = await client.from("library_documents").update({
+      status: "indexed",
+      error_message: null,
+      updated_at: new Date().toISOString(),
+    }).eq("id", document.id).eq("drive_file_id", document.drive_file_id).select("id").maybeSingle();
+    if (unchangedError) throw new Error(`Unable to update document status: ${unchangedError.message}`);
+    if (!unchanged) throw new Error("The catalog source changed during indexing. Queue the document again.");
+    return { document_id: document.id, title: document.title, unchanged: true };
+  }
+  const { bytes, sections } = await extractDocumentSections(document.drive_file_id, metadata);
+  await saveIndexedRevision(document as LibraryDocument, metadata, sections, bytes);
+  return { document_id: document.id, title: document.title, sections: sections.length };
+}
+
+async function processQueue() {
+  const client = getServiceClient();
+  let processed = 0;
+  for (; processed < 1; processed += 1) {
+    const { data: claimed, error: claimError } = await client.rpc("claim_msofi_library_job");
+    if (claimError) {
+      console.error("Unable to claim a library indexing job:", claimError.message);
+      return;
+    }
+    const job = Array.isArray(claimed) ? claimed[0] : claimed;
+    if (!job) return;
+
+    try {
+      await processIndexJob(job as Record<string, unknown>);
+      const { error } = await client.from("library_index_jobs").update({
+        status: "succeeded",
+        finished_at: new Date().toISOString(),
+        error_message: null,
+      }).eq("id", job.id);
+      if (error) throw new Error(`Unable to complete indexing job: ${error.message}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("Library indexing job failed:", message);
+      const { error: jobUpdateError } = await client.from("library_index_jobs").update({
+        status: "failed",
+        finished_at: new Date().toISOString(),
+        error_message: message.slice(0, 800),
+      }).eq("id", job.id);
+      if (jobUpdateError) console.error("Unable to mark the library indexing job as failed:", jobUpdateError.message);
+      if (job.document_id) {
+        const { data: document, error: documentLookupError } = await client.from("library_documents")
+          .select("current_revision")
+          .eq("id", job.document_id)
+          .maybeSingle();
+        if (documentLookupError) {
+          console.error("Unable to read library document after an indexing failure:", documentLookupError.message);
+        } else {
+          const { error: documentUpdateError } = await client.from("library_documents").update({
+            status: document?.current_revision ? "indexed" : "failed",
+            error_message: message.slice(0, 800),
+            updated_at: new Date().toISOString(),
+          }).eq("id", job.document_id);
+          if (documentUpdateError) {
+            console.error("Unable to record library document indexing failure:", documentUpdateError.message);
+          }
+        }
+      }
+    }
+  }
+  if (processed === 1) {
+    const { count, error } = await client.from("library_index_jobs")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "queued");
+    if (error) {
+      console.error("Unable to check for queued library jobs:", error.message);
+      return;
+    }
+    if (count) {
+      const runtime = globalThis as typeof globalThis & {
+        EdgeRuntime?: { waitUntil: (promise: Promise<unknown>) => void };
+      };
+      const continuation = new Promise((resolve) => setTimeout(resolve, 750)).then(processQueue);
+      if (runtime.EdgeRuntime?.waitUntil) runtime.EdgeRuntime.waitUntil(continuation);
+      else void continuation;
+    }
+  }
+}
+
+function runQueueInBackground() {
+  const task = processQueue();
+  const runtime = globalThis as typeof globalThis & {
+    EdgeRuntime?: { waitUntil: (promise: Promise<unknown>) => void };
+  };
+  if (runtime.EdgeRuntime?.waitUntil) runtime.EdgeRuntime.waitUntil(task);
+  else void task;
+}
+
+async function embedQuery(query: string) {
+  const synonyms: Record<string, string> = {
+    bio: "biology",
+    chem: "chemistry",
+    maths: "mathematics",
+    math: "mathematics",
+    f4: "form four",
+    msce: "Malawi School Certificate of Education",
+    jce: "Junior Certificate of Education",
+  };
+  const expanded = query.replace(/\b(bio|chem|maths|math|f4|msce|jce)\b/gi, (term) =>
+    `${term} ${synonyms[term.toLowerCase()] || ""}`
+  ).trim();
+  const [embedding] = await embedTexts([expanded || query], "RETRIEVAL_QUERY", GEMINI_API_KEY, EMBEDDING_MODEL);
+  return embedding;
+}
+
+async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedUser) {
+  const query = String(body.query || body.message || "").trim().slice(0, 1000);
+  if (!query) throw new Error("Enter a topic or question to search the indexed library.");
+  const documentId = body.document_id == null ? "" : String(body.document_id);
+  if (documentId) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(documentId)) {
+      throw new Error("A valid document identifier is required.");
+    }
+    const { data: document, error: documentError } = await getServiceClient()
+      .from("library_documents")
+      .select("id, visibility, status")
+      .eq("id", documentId)
+      .maybeSingle();
+    if (documentError) throw new Error(`Unable to verify library document access: ${documentError.message}`);
+    if (!document || document.status !== "indexed") throw new Error("The requested library document is not available.");
+    if (document.visibility !== "public") await requireSuperAdmin(user);
+  }
+
+  let embedding: number[] | null = null;
+  let embeddingWarning: string | null = null;
+  try {
+    embedding = await embedQuery(query);
+  } catch (error) {
+    embeddingWarning = error instanceof Error ? error.message : String(error);
+    console.error("Semantic library query failed; using indexed full-text matches:", embeddingWarning);
+  }
+
+  const { data, error } = await getServiceClient().rpc("search_msofi_library", {
+    p_query: query,
+    p_embedding: embedding ? toVectorLiteral(embedding) : null,
+    p_subject: String(body.subject || "").slice(0, 160) || null,
+    p_level: String(body.level || "").slice(0, 100) || null,
+    p_document_id: documentId || null,
+    p_limit: 5,
+  });
+  if (error) throw new Error(`Library search failed: ${error.message}`);
+  return {
+    success: true,
+    source: "indexed_document_content",
+    query,
+    results: (data || []).map((row: Record<string, unknown>) => ({
+      id: row.document_id,
+      document_id: row.document_id,
+      title: row.title,
+      description: row.description,
+      subject: row.subject,
+      level: row.level,
+      category: row.category,
+      page_number: row.page_number,
+      section_number: row.section_number,
+      excerpt: row.excerpt,
+      relevance: row.relevance,
+      source: "MEBV Library document",
+    })),
+    count: (data || []).length,
+    ...(embeddingWarning ? { warning: `Semantic matching was unavailable; results use text matching. ${embeddingWarning}` } : {}),
+  };
+}
+
+async function enqueueCatalogSync() {
+  if (!mebvClient) throw new Error("The MEBV catalog connection is not configured.");
+  const { data, error } = await getServiceClient().from("library_index_jobs")
+    .insert({ job_type: "sync_catalog", status: "queued" })
+    .select("id")
+    .single();
+  if (error) {
+    if (error.code === "23505") {
+      runQueueInBackground();
+      return { success: true, queued: false, message: "A catalog sync is already running." };
+    }
+    throw new Error(`Unable to queue the catalog sync: ${error.message}`);
+  }
+  runQueueInBackground();
+  return { success: true, queued: true, job_id: data.id, message: "Catalog sync queued. Documents will be indexed in the background." };
+}
+
+async function listIndexStatus() {
+  const client = getServiceClient();
+  const [documents, jobs] = await Promise.all([
+    client.from("library_documents")
+      .select("id, title, subject, level, category, visibility, status, section_count, indexed_at, updated_at, error_message")
+      .order("updated_at", { ascending: false })
+      .limit(200),
+    client.from("library_index_jobs")
+      .select("id, job_type, document_id, status, attempts, error_message, created_at, finished_at")
+      .order("created_at", { ascending: false })
+      .limit(30),
+  ]);
+  if (documents.error) throw new Error(`Unable to load indexed documents: ${documents.error.message}`);
+  if (jobs.error) throw new Error(`Unable to load indexing jobs: ${jobs.error.message}`);
+  return { success: true, documents: documents.data || [], jobs: jobs.data || [] };
+}
+
+async function retryDocument(documentId: string) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(documentId)) {
+    throw new Error("A valid document identifier is required.");
+  }
+  const client = getServiceClient();
+  const { error: updateError } = await client.from("library_documents").update({
+    status: "queued",
+    error_message: null,
+    updated_at: new Date().toISOString(),
+  }).eq("id", documentId);
+  if (updateError) throw new Error(`Unable to reset the document status: ${updateError.message}`);
+  const { error } = await client.from("library_index_jobs").insert({
+    job_type: "index_document",
+    document_id: documentId,
+    status: "queued",
+  });
+  if (error) {
+    if (error.code === "23505") {
+      runQueueInBackground();
+      return { success: true, queued: false, message: "This document is already queued." };
+    }
+    throw new Error(`Unable to retry document indexing: ${error.message}`);
+  }
+  runQueueInBackground();
+  return { success: true, queued: true };
+}
+
+async function setDocumentVisibility(documentId: string, visibility: unknown) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(documentId)) {
+    throw new Error("A valid document identifier is required.");
+  }
+  if (visibility !== "public" && visibility !== "private") {
+    throw new Error("Choose whether the document should be public or private.");
+  }
+  const { data, error } = await getServiceClient().from("library_documents")
+    .update({ visibility, updated_at: new Date().toISOString() })
+    .eq("id", documentId)
+    .select("id, visibility")
+    .maybeSingle();
+  if (error) throw new Error(`Unable to update document visibility: ${error.message}`);
+  if (!data) throw new Error("The requested library document was not found.");
+  return { success: true, document_id: data.id, visibility: data.visibility };
+}
+
+function safeFilename(value: string) {
+  return value.replace(/[\\/:*?"<>|\r\n]/g, "_").slice(0, 160) || "library-document";
+}
+
+async function serveDocument(req: Request, body: Record<string, unknown>, user: AuthenticatedUser) {
+  const documentId = String(body.document_id || "");
+  const { data, error } = await getServiceClient()
+    .from("library_documents")
+    .select("id, drive_file_id, title, visibility, status")
+    .eq("id", documentId)
+    .maybeSingle();
+  if (error) throw new Error(`Unable to verify document access: ${error.message}`);
+  if (!data || data.status !== "indexed") throw new Error("This document is not available.");
+  if (data.visibility !== "public") {
+    await requireSuperAdmin(user);
+  }
+
+  const metadata = await getDriveMetadata(data.drive_file_id);
+  const mimeType = String(metadata.mimeType || "application/octet-stream");
+  const downloadableMimeTypes = new Set(["application/pdf", "text/plain", "text/markdown"]);
+  const supportedWorkspaceTypes = new Set([
+    "application/vnd.google-apps.document",
+    "application/vnd.google-apps.presentation",
+    "application/vnd.google-apps.spreadsheet",
+  ]);
+  if (!downloadableMimeTypes.has(mimeType) && !supportedWorkspaceTypes.has(mimeType)) {
+    throw new Error("Secure preview or download is not supported for this file type.");
+  }
+  let fileBytes: Uint8Array;
+  let responseMimeType = mimeType;
+  let extension = "";
+  if (mimeType.startsWith("application/vnd.google-apps.")) {
+    const exportType = mimeType.endsWith(".document")
+      ? "application/pdf"
+      : mimeType.endsWith(".presentation")
+        ? "application/pdf"
+        : mimeType.endsWith(".spreadsheet")
+          ? "text/csv"
+          : null;
+    if (!exportType) throw new Error("Preview or download is not supported for this Google Drive file type.");
+    ({ bytes: fileBytes } = await driveRequest(data.drive_file_id, exportType));
+    responseMimeType = exportType;
+    extension = exportType === "application/pdf" ? ".pdf" : ".csv";
+  } else {
+    ({ bytes: fileBytes } = await driveRequest(data.drive_file_id));
+    extension = mimeType === "application/pdf" ? ".pdf" : "";
+  }
+
+  const disposition = body.download === true ? "attachment" : "inline";
+  return new Response(fileBytes, {
+    status: 200,
+    headers: {
+      ...corsHeaders(req.headers.get("origin")),
+      "Content-Type": responseMimeType,
+      "Content-Disposition": `${disposition}; filename="${safeFilename(String(metadata.name || data.title))}${extension}"`,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 }
 
 serve(async (req) => {
-  const origin = req.headers.get('origin');
-
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', {
-      status: 200,
-      headers: getCorsHeaders(origin)
-    });
-  }
-
-  if (req.method !== 'POST') {
-    return buildJsonResponse({ success: false, error: 'Method not allowed.' }, 200, origin);
-  }
+  const origin = req.headers.get("origin");
+  if (req.method === "OPTIONS") return new Response("ok", { status: 204, headers: corsHeaders(origin) });
+  if (req.method !== "POST") return jsonResponse({ success: false, error: "Method not allowed." }, 405, origin);
+  if (origin && !ALLOWED_ORIGINS.has(origin)) return jsonResponse({ success: false, error: "Origin is not allowed." }, 403, origin);
 
   try {
-    const body = await req.json().catch(() => ({}));
-    const query = String(body.query || body.message || '').trim();
-    const category = String(body.category || 'library').trim();
+    const user = await authenticate(req);
+    const body = await req.json();
+    const action = String(body.action || "search");
 
-    if (!query) {
-      return buildJsonResponse({ success: false, results: [], error: 'No search query supplied.' }, 200, origin);
+    if (action === "sync_catalog" || action === "list_status" || action === "retry_document" || action === "set_visibility") {
+      await requireSuperAdmin(user);
+      if (action === "sync_catalog") return jsonResponse(await enqueueCatalogSync(), 202, origin);
+      if (action === "list_status") return jsonResponse(await listIndexStatus(), 200, origin);
+      if (action === "set_visibility") {
+        return jsonResponse(await setDocumentVisibility(String(body.document_id || ""), body.visibility), 200, origin);
+      }
+      const documentId = String(body.document_id || "");
+      return jsonResponse(await retryDocument(documentId), 202, origin);
     }
-
-    const urlConfigured = Boolean(MEBV_SUPABASE_URL);
-    const serviceRoleConfigured = Boolean(MEBV_SUPABASE_SERVICE_ROLE_KEY);
-
-    if (!urlConfigured || !serviceRoleConfigured) {
-      return buildJsonResponse({
-        success: false,
-        results: [],
-        source: 'mebv_supabase_catalog',
-        category,
-        query,
-        error: 'Edge Function secrets are not configured.'
-      }, 200, origin);
+    if (action === "document") {
+      return await serveDocument(req, body, user);
     }
-
-    const verification = await verifyBooksTableAccess();
-
-    if (!verification.ok || verification.totalRowsReturned === 0) {
-      return buildJsonResponse({
-        success: false,
-        results: [],
-        source: 'mebv_supabase_catalog',
-        category,
-        query,
-        verification,
-        error: verification.reason || 'No rows returned from public.books'
-      }, 200, origin);
+    if (action !== "search") {
+      return jsonResponse({ success: false, error: "Unsupported library action." }, 400, origin);
     }
-
-    const results = await fetchBooksFromCatalog(query);
-
-    return buildJsonResponse({
-      success: true,
-      results,
-      source: 'mebv_supabase_catalog',
-      category,
-      query,
-      verification,
-      totalBooksReturned: results.length
-    }, 200, origin);
-  } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : String(err);
-    return buildJsonResponse({ success: false, results: [], error: errorMessage }, 200, origin);
+    return jsonResponse(await searchLibrary(body, user), 200, origin);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const status = /super admin|permission to access/i.test(message)
+      ? 403
+      : /authentication|required|invalid or expired|session|user could not be verified/i.test(message)
+        ? 401
+        : 400;
+    console.error("Msofi library request failed:", message);
+    return jsonResponse({ success: false, results: [], error: message }, status, origin);
   }
 });

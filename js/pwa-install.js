@@ -61,7 +61,7 @@ function createInstallHintElement() {
 
     hint.appendChild(button);
 
-    const hero = document.querySelector('main .luxury-card');
+    const hero = document.querySelector('main .luxury-card, main .home-hero');
     if (hero) {
         hero.insertAdjacentElement('afterend', hint);
     }
