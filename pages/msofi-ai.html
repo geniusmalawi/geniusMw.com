@@ -3,8 +3,19 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>Msofi AI Assistant - Genius Malawi</title>
+    <title>Msofi AI Assistant - Msofi AI</title>
     <meta name="description" content="Chat with Msofi AI, your assistant for learning, writing, coding, translation, document work, and creative ideas.">
+    <meta name="theme-color" content="#f6f8fc">
+    <script>
+        try {
+            const savedTheme = localStorage.getItem('msofi_ai_theme');
+            if (savedTheme === 'light' || savedTheme === 'dark') {
+                document.documentElement.dataset.msofiTheme = savedTheme;
+            }
+        } catch (error) {
+            document.documentElement.dataset.msofiTheme = 'system';
+        }
+    </script>
     
     <!-- Favicon Links -->
     <link rel="icon" type="image/png" href="../assets/Icon.png?v=2">
@@ -28,33 +39,25 @@
     <!-- ==========================================
          2. CHATGPT-STYLE TOP NAV
          ========================================== -->
-    <header class="msofi-topbar" style="z-index: 10;">
+    <header class="msofi-topbar">
         <div class="msofi-topbar-inner">
             <div class="msofi-topbar-left">
-                <button type="button" id="msofi-sidebar-toggle-btn" class="msofi-sidebar-toggle-btn" aria-label="Open navigation">☰</button>
-                <span class="msofi-topbar-title-label">MSOFI AI</span>
-                <button type="button" id="msofi-mode-toggle" class="msofi-topbar-mode-button" aria-haspopup="true" aria-expanded="false">
-                    <span>Choose Mode</span>
-                    <span class="msofi-topbar-mode-caret">▼</span>
+                <button type="button" id="msofi-sidebar-toggle-btn" class="msofi-sidebar-toggle-btn" aria-label="Toggle sidebar" aria-expanded="true" aria-controls="msofi-sidebar">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
                 </button>
-                <div id="msofi-mode-dropdown" class="msofi-topbar-dropdown" hidden>
-                    <select id="ai-mode-select" class="form-control" aria-label="Select AI mode">
-                        <option value="general">Chat Assistant</option>
-                        <option value="homework">Homework Helper</option>
-                        <option value="coding">Coding Assistant</option>
-                        <option value="writer">Document Writer</option>
-                        <option value="pdf">PDF Summarizer</option>
-                        <option value="image">Image Generation</option>
-                        <option value="translation">Translation</option>
-                        <option value="business">Business Assistant</option>
-                        <option value="agriculture">Agriculture Assistant</option>
-                        <option value="medical">Medical Information Assistant</option>
-                        <option value="legal">Legal Research Assistant</option>
-                    </select>
-                </div>
+                <a class="msofi-topbar-brand" href="../index.html" aria-label="Msofi AI home">
+                    <img src="../assets/Icon.png" alt="">
+                    <span>Msofi AI</span>
+                </a>
+                <span class="msofi-topbar-divider" aria-hidden="true"></span>
+                <span id="msofi-current-chat-title" class="msofi-topbar-title-label">New chat</span>
             </div>
 
             <div class="msofi-topbar-right">
+                <button type="button" id="msofi-theme-toggle" class="msofi-topbar-button msofi-theme-toggle" aria-label="Switch to dark theme" title="Switch to dark theme" aria-pressed="false">
+                    <svg class="msofi-theme-icon-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg>
+                    <svg class="msofi-theme-icon-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.1A8.5 8.5 0 0 1 8.9 3.8 8.8 8.8 0 1 0 20.2 15.1Z"></path></svg>
+                </button>
                 <button type="button" id="msofi-topbar-upgrade-btn" class="btn-secondary msofi-topbar-button" aria-label="Upgrade plan">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.4 5.2 5.6.4-4.4 3.7 1.4 5.4L12 15.8 7 17.7l1.4-5.4L4 8.6l5.6-.4L12 3Z" /></svg>
                     <span>Upgrade</span>
@@ -64,16 +67,19 @@
                     <span>Share</span>
                 </button>
                 <div class="msofi-topbar-menu-wrap">
-                    <button type="button" id="msofi-topbar-menu-btn" class="msofi-topbar-menu-btn" aria-label="Open Msofi options">⋯</button>
-                    <div id="msofi-topbar-menu" class="msofi-topbar-menu" hidden>
-                        <button type="button" class="msofi-topbar-menu-action" data-menu-action="profile">Profile</button>
-                        <button type="button" class="msofi-topbar-menu-action" data-menu-action="history">Recent history</button>
-                        <button type="button" class="msofi-topbar-menu-action" data-menu-action="export">Export conversations</button>
-                        <button type="button" class="msofi-topbar-menu-action" data-menu-action="clear-current">Clear current chat</button>
-                        <button type="button" class="msofi-topbar-menu-action" data-menu-action="delete-chat">Delete chat</button>
-                        <button type="button" class="msofi-topbar-menu-action" data-menu-action="help">Help & support</button>
-                        <button type="button" class="msofi-topbar-menu-action" data-menu-action="about">About Msofi AI</button>
-                        <button type="button" class="msofi-topbar-menu-action" data-menu-action="signout">Sign out</button>
+                    <button type="button" id="msofi-topbar-menu-btn" class="msofi-topbar-menu-btn" aria-label="More conversation actions" aria-haspopup="menu" aria-expanded="false" aria-controls="msofi-topbar-menu">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg>
+                    </button>
+                    <div id="msofi-topbar-menu" class="msofi-topbar-menu" role="menu" aria-label="Conversation actions" hidden>
+                        <button type="button" role="menuitem" class="msofi-topbar-menu-action" data-menu-action="profile">Profile</button>
+                        <button type="button" role="menuitem" class="msofi-topbar-menu-action" data-menu-action="history">Recent history</button>
+                        <button type="button" role="menuitem" class="msofi-topbar-menu-action" data-menu-action="rename">Rename conversation</button>
+                        <button type="button" role="menuitem" class="msofi-topbar-menu-action" data-menu-action="export">Export conversations</button>
+                        <button type="button" role="menuitem" class="msofi-topbar-menu-action" data-menu-action="clear-current">Start a new chat</button>
+                        <button type="button" role="menuitem" class="msofi-topbar-menu-action" data-menu-action="delete-chat">Delete chat</button>
+                        <button type="button" role="menuitem" class="msofi-topbar-menu-action" data-menu-action="help">Help & support</button>
+                        <button type="button" role="menuitem" class="msofi-topbar-menu-action" data-menu-action="about">About Msofi AI</button>
+                        <button type="button" role="menuitem" class="msofi-topbar-menu-action" data-menu-action="signout">Sign out</button>
                     </div>
                 </div>
             </div>
@@ -83,50 +89,77 @@
     <!-- ==========================================
          3. WORKSPACE CONTAINER (SIDEBAR & CHAT)
          ========================================== -->
-    <div class="msofi-workspace-shell" style="flex: 1 1 auto; display: flex; overflow: hidden; position: relative; min-height: 0;">
+    <div class="msofi-workspace-shell">
         <div id="msofi-sidebar-backdrop" class="msofi-sidebar-backdrop" hidden></div>
         <!-- Sidebar: Conversation History & Mode Configs -->
-        <aside class="luxury-card msofi-sidebar-panel" style="width: min(320px, 32vw); border-radius: 0; border-top: none; border-bottom: none; border-left: none; display: flex; flex-direction: column; padding: 20px 16px;">
+        <aside id="msofi-sidebar" class="msofi-sidebar-panel" aria-label="Chat navigation">
 
             <div class="msofi-sidebar-header">
                 <div class="msofi-sidebar-brand">
                     <img src="../assets/Logo.png" alt="Msofi AI Logo" class="msofi-sidebar-brand-logo">
                 </div>
                 <div class="msofi-sidebar-header-actions">
-                    <button type="button" class="msofi-sidebar-search" data-sidebar-action="search" aria-label="Search conversations">
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle>
-                            <path d="M16 16L21 21" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path>
-                        </svg>
+                    <button id="sidebar-collapse-btn" class="msofi-sidebar-collapse-btn" type="button" aria-label="Collapse sidebar" title="Collapse sidebar" aria-expanded="true">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"></path></svg>
                     </button>
-                    <button id="sidebar-collapse-btn" class="msofi-sidebar-collapse-btn" type="button" aria-label="Close sidebar">×</button>
                 </div>
             </div>
 
-            <div class="msofi-sidebar-nav" aria-label="Workspace sections">
-                <button id="new-chat-btn" type="button" class="msofi-sidebar-link"><span class="msofi-sidebar-link-icon">✏️</span><span class="msofi-sidebar-link-label">New chat</span></button>
-                <button type="button" class="msofi-sidebar-link" data-sidebar-action="images"><span class="msofi-sidebar-link-icon">🖼</span><span class="msofi-sidebar-link-label">Images</span></button>
-                <button type="button" class="msofi-sidebar-link" data-sidebar-action="library"><span class="msofi-sidebar-link-icon">📚</span><span class="msofi-sidebar-link-label">Library</span></button>
-                <button type="button" class="msofi-sidebar-link" data-sidebar-action="plugins"><span class="msofi-sidebar-link-icon">🧩</span><span class="msofi-sidebar-link-label">Plugins</span></button>
-                <button type="button" class="msofi-sidebar-link" data-sidebar-action="projects"><span class="msofi-sidebar-link-icon">📁</span><span class="msofi-sidebar-link-label">Projects</span></button>
-                <button type="button" class="msofi-sidebar-link" data-sidebar-action="codex"><span class="msofi-sidebar-link-icon">💻</span><span class="msofi-sidebar-link-label">Codex</span></button>
-                <button type="button" class="msofi-sidebar-link" data-sidebar-action="more"><span class="msofi-sidebar-link-icon">⋯</span><span class="msofi-sidebar-link-label">More</span></button>
-            </div>
+            <nav class="msofi-sidebar-nav" aria-label="Workspace navigation">
+                <section class="msofi-sidebar-group" aria-labelledby="sidebar-main-label">
+                    <h2 id="sidebar-main-label" class="msofi-sidebar-group-label">Main</h2>
+                    <button id="new-chat-btn" type="button" class="msofi-sidebar-link" aria-label="Start a new chat" title="New chat">
+                        <span class="msofi-sidebar-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg></span><span class="msofi-sidebar-link-label">New chat</span>
+                    </button>
+                    <button type="button" class="msofi-sidebar-link" data-sidebar-action="search" aria-label="Search conversations" title="Search conversations">
+                        <span class="msofi-sidebar-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"></circle><path d="m16 16 4.5 4.5"></path></svg></span><span class="msofi-sidebar-link-label">Search</span>
+                    </button>
+                </section>
+                <section class="msofi-sidebar-group" aria-labelledby="sidebar-discover-label">
+                    <h2 id="sidebar-discover-label" class="msofi-sidebar-group-label">Discover</h2>
+                    <button type="button" class="msofi-sidebar-link" data-sidebar-action="images" title="Images">
+                        <span class="msofi-sidebar-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"></rect><circle cx="8.5" cy="9" r="1.5"></circle><path d="m4 18 5-5 3.5 3 3-3L20 17"></path></svg></span><span class="msofi-sidebar-link-label">Images</span>
+                    </button>
+                    <button type="button" class="msofi-sidebar-link" data-sidebar-action="library" title="Library">
+                        <span class="msofi-sidebar-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5z"></path><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H20M8 7h8M8 10h8"></path></svg></span><span class="msofi-sidebar-link-label">Library</span>
+                    </button>
+                    <button type="button" class="msofi-sidebar-link" data-sidebar-action="plugins" title="Plugins">
+                        <span class="msofi-sidebar-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 4a2 2 0 0 1 4 0v3h3a2 2 0 0 1 0 4h-3v3h3a2 2 0 0 1 0 4h-3v2H5v-6H3a2 2 0 0 1 0-4h2V7h4z"></path></svg></span><span class="msofi-sidebar-link-label">Plugins</span>
+                    </button>
+                </section>
+                <section class="msofi-sidebar-group" aria-labelledby="sidebar-workspace-label">
+                    <h2 id="sidebar-workspace-label" class="msofi-sidebar-group-label">Workspace</h2>
+                    <button type="button" class="msofi-sidebar-link" data-sidebar-action="projects" title="Projects">
+                        <span class="msofi-sidebar-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"></path></svg></span><span class="msofi-sidebar-link-label">Projects</span>
+                    </button>
+                    <button type="button" class="msofi-sidebar-link" data-sidebar-action="codex" title="Coding assistant">
+                        <span class="msofi-sidebar-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"></path></svg></span><span class="msofi-sidebar-link-label">Coding assistant</span>
+                    </button>
+                </section>
+                <section class="msofi-sidebar-group" aria-labelledby="sidebar-additional-label">
+                    <h2 id="sidebar-additional-label" class="msofi-sidebar-group-label">Additional</h2>
+                    <button type="button" class="msofi-sidebar-link" data-sidebar-action="more" title="More options">
+                        <span class="msofi-sidebar-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg></span><span class="msofi-sidebar-link-label">More</span>
+                    </button>
+                </section>
+            </nav>
 
             <div id="conversation-history-section" class="conversation-history-section">
                 <div class="conversation-history-header">
                     <div>
-                        <label class="form-label" style="font-size: 11px; margin-bottom: 4px;">Recent</label>
+                        <h2 class="msofi-sidebar-group-label">Recent chats</h2>
                     </div>
                     <span id="conversation-history-count" class="conversation-history-count">0</span>
                 </div>
                 <div id="conversation-search-panel" class="conversation-search-panel" hidden>
                     <div class="conversation-search-panel-header">
                         <div class="conversation-search-panel-title">Search conversations</div>
-                        <button type="button" id="conversation-search-close-btn" class="conversation-search-close-btn" aria-label="Close search">✕</button>
+                        <button type="button" id="conversation-search-close-btn" class="conversation-search-close-btn" aria-label="Close search" title="Close search">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
+                        </button>
                     </div>
                     <div class="conversation-search-input-row">
-                        <span class="conversation-search-input-icon" aria-hidden="true">⌕</span>
+                        <span class="conversation-search-input-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"></circle><path d="m16 16 4.5 4.5"></path></svg></span>
                         <input type="search" id="conversation-search-panel-input" class="conversation-search-input" placeholder="Search recent chats" autocomplete="off">
                     </div>
                     <div id="conversation-search-results" class="conversation-search-results" role="listbox"></div>
@@ -148,63 +181,97 @@
         </aside>
 
         <!-- Main Conversational Interface Container -->
-        <main style="flex: 1 1 auto; display: flex; flex-direction: column; background: #ffffff; position: relative; overflow: hidden; min-height: 0;">
+        <main class="msofi-chat-main" aria-label="Msofi AI conversation">
             
             <!-- Contextual Advisories (Dynamic rendering depending on active AI Mode) -->
-            <div id="ai-disclaimer-banner" class="luxury-card" style="display: none; border-radius: 0; border-top: none; border-left: none; border-right: none; background: #ffffff; border-color: rgba(0, 0, 0, 0.12); padding: 12px 24px; transition: var(--transition-smooth);">
+            <div id="ai-disclaimer-banner" class="msofi-disclaimer-banner" hidden>
                 <!-- Dynamic disclaimer content populated in JS, e.g., Medical / Legal warnings -->
             </div>
 
             <!-- Messages Stream Area -->
-            <div id="messages-viewport" style="flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 20px;">
+            <div id="messages-viewport" role="log" aria-label="Conversation messages" aria-live="polite" aria-relevant="additions text">
                 <!-- Initial Welcome Message Card -->
-                <div id="welcome-message-card" style="max-width: 650px; margin: 40px auto 0; text-align: center; animation: fadeIn 0.6s ease;">
-                    <img src="../assets/Icon.png" alt="Msofi AI Icon" style="width: 80px; height: 80px; margin: 0 auto 16px; filter: none;">
-                    <h2 style="font-size: 28px; margin-bottom: 12px; color: #000;">Meet Msofi AI</h2>
-                    <p style="font-size: 14px; color: #000; line-height: 1.6; margin-bottom: 24px;">
-                        Msofi is your specialized super intelligence trained to deliver premium academic, business, and operational insights. Explore various utility modes tailored to assist you.
-                    </p>
+                <div id="welcome-message-card" class="msofi-welcome-card">
+                    <img class="msofi-welcome-art" src="../assets/Icon.png" alt="Msofi AI assistant mascot">
+                    <p class="msofi-welcome-eyebrow">Your thoughtful AI assistant</p>
+                    <h1>How can I help you today?</h1>
+                    <p class="msofi-welcome-description">Ask Msofi AI anything. Let’s explore, create and solve problems together.</p>
+                    <div class="msofi-starter-prompts" aria-label="Suggested prompts">
+                        <button type="button" class="msofi-starter-prompt" data-starter-prompt="Help me write a clear, engaging introduction for an article about a topic I care about.">
+                            <span class="msofi-starter-prompt-title">Writing & creativity</span>
+                            <span>Shape an idea into a first draft</span>
+                        </button>
+                        <button type="button" class="msofi-starter-prompt" data-starter-prompt="Explain a topic I’m learning in simple steps, then give me a short example.">
+                            <span class="msofi-starter-prompt-title">Learning & research</span>
+                            <span>Understand a new topic, step by step</span>
+                        </button>
+                        <button type="button" class="msofi-starter-prompt" data-starter-prompt="Help me debug a programming problem. I’ll share the code and explain what I expected to happen.">
+                            <span class="msofi-starter-prompt-title">Programming</span>
+                            <span>Work through a coding challenge</span>
+                        </button>
+                        <button type="button" class="msofi-starter-prompt" data-starter-prompt="Help me turn a business or project goal into a practical plan with clear next steps.">
+                            <span class="msofi-starter-prompt-title">Business & productivity</span>
+                            <span>Make a practical plan with next steps</span>
+                        </button>
+                    </div>
                 </div>
             </div>
 
             <!-- File Upload & Typing Toolbar Panel -->
-            <div class="msofi-composer-panel luxury-card" style="border-radius: 0; border-bottom: none; border-left: none; border-right: none; padding: 16px 24px; flex-shrink: 0;">
-                <div id="attachment-preview-box" style="display: none; align-items: center; justify-content: space-between; padding: 8px 16px; margin-bottom: 12px; background: #ffffff; border-radius: var(--radius-sm); border: 1px solid rgba(0,0,0,0.16);">
-                    <span id="attachment-name" style="font-size: 13px; color: var(--text-primary); font-weight: 500;">document.pdf</span>
-                    <button id="cancel-attachment-btn" style="background: none; border: none; color: #000; cursor: pointer; font-size: 13px;">Remove</button>
+            <div class="msofi-composer-panel">
+                <div id="attachment-preview-box" class="msofi-attachment-preview" hidden>
+                    <span id="attachment-name">document.pdf</span>
+                    <button id="cancel-attachment-btn" type="button" aria-label="Remove attached file">Remove</button>
                 </div>
 
-                <form id="chat-input-form" class="msofi-chat-composer-form">
+                <form id="chat-input-form" class="msofi-chat-composer-form" aria-label="Send a message">
                     <div class="msofi-chat-composer-shell">
-                        <label id="attachment-menu-trigger" for="ai-file-uploader" class="msofi-composer-icon-button" aria-label="Upload document" role="button" tabindex="0">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="M12 4a1 1 0 0 1 1 1v6h6a1 1 0 1 1 0 2h-6v6a1 1 0 1 1-2 0v-6H5a1 1 0 1 1 0-2h6V5a1 1 0 0 1 1-1Z" />
-                            </svg>
-                        </label>
-                        <input type="file" id="ai-file-uploader" style="display: none;" accept=".pdf,.docx,.pptx,.xlsx">
+                        <button type="button" id="attachment-menu-trigger" class="msofi-composer-icon-button" aria-label="Add an attachment" title="Add an attachment" aria-haspopup="menu" aria-expanded="false" aria-controls="msofi-attachment-menu">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+                        </button>
+                        <input type="file" id="ai-file-uploader" hidden>
 
-                        <textarea id="chat-text-input" class="msofi-chat-textarea" rows="1" placeholder="Ask Msofi AI anything, or describe the book you're looking for..." autocomplete="off" spellcheck="true" aria-label="Message Msofi AI"></textarea>
+                        <textarea id="chat-text-input" class="msofi-chat-textarea" rows="1" placeholder="Message Msofi AI" autocomplete="off" spellcheck="true" aria-label="Message Msofi AI"></textarea>
 
                         <div class="msofi-composer-actions">
-                            <button type="button" id="composer-search-btn" class="msofi-composer-icon-button" aria-label="Search conversations">
-                                <svg viewBox="0 0 24 24" aria-hidden="true">
-                                    <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"></circle>
-                                    <path d="M16 16L21 21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path>
-                                </svg>
-                            </button>
-                            <button type="button" id="composer-image-mode-btn" class="msofi-composer-icon-button" aria-label="Switch to image generation mode">
-                                <svg viewBox="0 0 24 24" aria-hidden="true">
-                                    <rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"></rect>
-                                    <circle cx="9" cy="10" r="1.6" fill="currentColor"></circle>
-                                    <path d="m5 17 5-5 3.5 3 2.5-2 3 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
-                                </svg>
-                            </button>
-                            <button type="button" id="voice-input-btn" class="msofi-composer-icon-button" aria-label="Record speech input">
+                            <div class="msofi-tools-menu-wrap">
+                                <button type="button" id="msofi-tools-menu-btn" class="msofi-composer-icon-button" aria-label="Choose an AI mode" title="AI tools" aria-haspopup="menu" aria-expanded="false" aria-controls="msofi-tools-menu">
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 13.8 9l5.7 1.1-5.2 2.5.7 5.8-3.8-4.4-5.4 2.1 2.8-5.1-3.7-4.5 5.7 1z"></path></svg>
+                                </button>
+                                <div id="msofi-tools-menu" class="msofi-composer-menu" role="menu" aria-label="AI tools" hidden>
+                                    <p class="msofi-composer-menu-heading">Choose an AI mode</p>
+                                    <button type="button" role="menuitemradio" aria-checked="true" data-ai-mode="general">Chat assistant</button>
+                                    <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="homework">Homework helper</button>
+                                    <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="coding">Coding assistant</button>
+                                    <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="writer">Document writer</button>
+                                    <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="pdf">PDF summarizer</button>
+                                    <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="image">Image mode</button>
+                                    <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="translation">Translation</button>
+                                    <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="business">Business assistant</button>
+                                    <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="agriculture">Agriculture assistant</button>
+                                    <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="medical">Medical information</button>
+                                    <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="legal">Legal research</button>
+                                </div>
+                            </div>
+                            <select id="ai-mode-select" aria-label="Select AI mode" hidden>
+                                <option value="general">Chat Assistant</option>
+                                <option value="homework">Homework Helper</option>
+                                <option value="coding">Coding Assistant</option>
+                                <option value="writer">Document Writer</option>
+                                <option value="pdf">PDF Summarizer</option>
+                                <option value="image">Image Generation</option>
+                                <option value="translation">Translation</option>
+                                <option value="business">Business Assistant</option>
+                                <option value="agriculture">Agriculture Assistant</option>
+                                <option value="medical">Medical Information Assistant</option>
+                                <option value="legal">Legal Research Assistant</option>
+                            </select>
+                            <button type="button" id="voice-input-btn" class="msofi-composer-icon-button" aria-label="Start voice input" title="Voice input" aria-pressed="false">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3Zm-5 1.5V16a5 5 0 0 0 10 0v-0.5a1 1 0 1 1 2 0V16a7 7 0 0 1-6 6.93A7 7 0 0 1 5 16v-0.5a1 1 0 1 1 2 0Z" />
                                 </svg>
                             </button>
-                            <button type="submit" class="msofi-composer-send-btn" data-action="send" aria-label="Send message" disabled>
+                            <button type="submit" class="msofi-composer-send-btn" data-action="send" aria-label="Send message" title="Send message" disabled>
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M4.4 4.4a1.2 1.2 0 0 1 1.47-.14l14 8a1.2 1.2 0 0 1 0 2.14l-14 8a1.2 1.2 0 0 1-1.74-1.28L5.9 12 1.2 2.4a.7.7 0 0 1-.06.7L4.4 4.4Z" />
                                 </svg>

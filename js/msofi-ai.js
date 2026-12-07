@@ -336,6 +336,42 @@ async function safeBootstrap(moduleName, initFn) {
     }
 }
 
+function setupThemeSwitcher() {
+    const themeButton = document.getElementById('msofi-theme-toggle');
+    if (!themeButton || themeButton.dataset.themeBound === 'true') return;
+
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    let themePreference = document.documentElement.dataset.msofiTheme || 'system';
+    const applyTheme = () => {
+        const isDark = themePreference === 'dark' || (themePreference === 'system' && mediaQuery.matches);
+        document.documentElement.dataset.msofiTheme = themePreference;
+        themeButton.setAttribute('aria-pressed', String(isDark));
+        const nextTheme = isDark ? 'light' : 'dark';
+        themeButton.setAttribute('aria-label', `Switch to ${nextTheme} theme`);
+        themeButton.setAttribute('title', `Switch to ${nextTheme} theme`);
+        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark ? '#171a20' : '#f6f8fc');
+    };
+
+    themeButton.dataset.themeBound = 'true';
+    themeButton.addEventListener('click', () => {
+        const isDark = themePreference === 'dark' || (themePreference === 'system' && mediaQuery.matches);
+        themePreference = isDark ? 'light' : 'dark';
+        try {
+            localStorage.setItem('msofi_ai_theme', themePreference);
+        } catch (error) {
+            console.error('Unable to save the Msofi AI theme preference:', error);
+        }
+        applyTheme();
+    });
+
+    const handleSystemThemeChange = () => {
+        if (themePreference === 'system') applyTheme();
+    };
+    if (mediaQuery.addEventListener) mediaQuery.addEventListener('change', handleSystemThemeChange);
+    else mediaQuery.addListener?.(handleSystemThemeChange);
+    applyTheme();
+}
+
 function showConfirmation({ title, body, confirmLabel = 'Confirm', onConfirm }) {
     const overlay = openModalOverlay('Confirmation dialog requested', 'showConfirmation');
     if (!overlay) return;
@@ -787,6 +823,117 @@ function updateConversationTitle(conversationId, title) {
     renderConversationHistoryList();
 }
 
+function startNewConversation() {
+    const conversationId = createConversationId();
+    activeConversationId = conversationId;
+    activeLibraryDocumentId = null;
+    pendingLibraryResults = null;
+    pendingLibraryQuery = null;
+    conversationHistory = [
+        createConversationRecord(conversationId, 'New Conversation'),
+        ...conversationHistory.filter((conversation) => conversation.id !== conversationId)
+    ];
+    persistedConversationTurns = [];
+    showConversationWelcomeCard();
+    renderConversationHistoryList();
+    if (window.innerWidth <= 1024) window.closeMsofiMobileSidebar?.();
+    document.getElementById('chat-text-input')?.focus();
+}
+
+function renameActiveConversation() {
+    const conversation = getConversationById(activeConversationId);
+    if (!conversation) {
+        showFeedback({ title: 'Nothing to rename', body: 'Start or select a conversation first.', tone: 'info' });
+        return;
+    }
+
+    const overlay = openModalOverlay('Rename conversation requested', 'renameActiveConversation');
+    if (!overlay) return;
+
+    overlay.innerHTML = `
+        <form class="msofi-modal-card" role="dialog" aria-modal="true" aria-labelledby="msofi-rename-title">
+            <div class="msofi-modal-header">
+                <div>
+                    <div class="msofi-modal-title" id="msofi-rename-title">Rename conversation</div>
+                    <p class="msofi-toast-body">Choose a clear name for this conversation.</p>
+                </div>
+            </div>
+            <label class="msofi-rename-label" for="msofi-conversation-name">Conversation name</label>
+            <input id="msofi-conversation-name" class="form-control" type="text" maxlength="80" required value="${escapeHtml(conversation.title || '')}">
+            <div class="msofi-modal-actions">
+                <button type="button" class="btn-secondary" data-action="cancel">Cancel</button>
+                <button type="submit" class="btn-primary">Save name</button>
+            </div>
+        </form>
+    `;
+
+    const form = overlay.querySelector('form');
+    const nameInput = overlay.querySelector('#msofi-conversation-name');
+    const returnFocus = document.getElementById('msofi-topbar-menu-btn');
+    const close = () => {
+        hideModalOverlay('Rename conversation closed', 'renameActiveConversation');
+        returnFocus?.focus();
+    };
+    nameInput?.focus();
+    nameInput?.select();
+
+    overlay.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            close();
+            return;
+        }
+        if (event.key !== 'Tab') return;
+
+        const focusable = Array.from(overlay.querySelectorAll('input:not([disabled]), button:not([disabled])'));
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first?.focus();
+        }
+    });
+
+    overlay.querySelector('[data-action="cancel"]')?.addEventListener('click', close);
+    overlay.addEventListener('click', (event) => {
+        if (event.target === overlay) close();
+    });
+    form?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const title = String(nameInput?.value || '').trim();
+        if (!title) {
+            nameInput?.focus();
+            return;
+        }
+
+        const oldTitle = conversation.title;
+        const oldUpdatedAt = conversation.updated_at;
+        conversation.title = title;
+        renderConversationHistoryList();
+        close();
+
+        try {
+            await persistConversationMetadata(conversation.id, title, conversation.pinned);
+            showFeedback({
+                title: 'Conversation renamed',
+                body: currentUser?.id && conversation.messages.length
+                    ? 'The new name has been saved.'
+                    : 'The name is saved for this session and will be included when you send a message.',
+                tone: 'success'
+            });
+        } catch (error) {
+            conversation.title = oldTitle;
+            conversation.updated_at = oldUpdatedAt;
+            renderConversationHistoryList();
+            console.error('Unable to save conversation name:', error);
+            showFeedback({ title: 'Rename failed', body: error?.message || 'The conversation name could not be saved.', tone: 'error' });
+        }
+    });
+}
+
 function addMessageToConversation(conversationId, prompt, response, rowId, createdAt, libraryDocumentId = activeLibraryDocumentId) {
     const conversation = getConversationById(conversationId) || createConversationRecord(conversationId, 'New Conversation', createdAt || new Date().toISOString());
     if (!conversationHistory.some((entry) => entry.id === conversationId)) {
@@ -846,6 +993,7 @@ function renderConversationHistoryList() {
     const list = document.getElementById('chat-history-list');
     const section = document.getElementById('conversation-history-section');
     const count = document.getElementById('conversation-history-count');
+    const currentTitle = document.getElementById('msofi-current-chat-title');
 
     if (!list || !section) return;
 
@@ -853,6 +1001,8 @@ function renderConversationHistoryList() {
     const pinnedConversations = getFilteredPinnedConversationList();
 
     const orderedConversations = [...pinnedConversations, ...visibleConversations];
+    const activeConversation = getConversationById(activeConversationId);
+    if (currentTitle) currentTitle.textContent = activeConversation?.title || 'New chat';
     const isAuthenticated = Boolean(currentUser?.id);
     section.hidden = false;
 
@@ -872,7 +1022,7 @@ function renderConversationHistoryList() {
         const title = escapeHtml(conversation.title || 'New Conversation');
 
         return `
-            <button type="button" class="conversation-history-title-only ${isActive ? 'active' : ''}" data-action="open" data-conversation-id="${conversation.id}">
+            <button type="button" class="conversation-history-title-only ${isActive ? 'active' : ''}" data-action="open" data-conversation-id="${conversation.id}" ${isActive ? 'aria-current="true"' : ''} title="${title}">
                 ${title}
             </button>
         `;
@@ -895,24 +1045,20 @@ async function persistConversationMetadata(conversationId, title, pinned = false
     if (!conversation) return;
 
     const updatedAt = new Date().toISOString();
-    conversation.updated_at = updatedAt;
-
     const libraryDocumentId = conversation.messages?.[conversation.messages.length - 1]?.library_document_id || null;
     const metadata = buildConversationMetadata(conversationId, title || 'New Conversation', pinned, updatedAt, libraryDocumentId);
     const messageIds = (conversation.messages || []).map((entry) => entry.id).filter(Boolean);
 
     if (!messageIds.length) return;
 
-    try {
-        const { error } = await supabase
-            .from('ai_chat_history')
-            .update({ model: metadata })
-            .in('id', messageIds);
+    const { error } = await supabase
+        .from('ai_chat_history')
+        .update({ model: metadata })
+        .in('id', messageIds)
+        .eq('user_id', currentUser.id);
 
-        if (error) throw error;
-    } catch (err) {
-        console.warn('Unable to update conversation metadata:', err?.message || err);
-    }
+    if (error) throw error;
+    conversation.updated_at = updatedAt;
 }
 
 async function deleteCurrentConversation() {
@@ -922,20 +1068,20 @@ async function deleteCurrentConversation() {
     const conversationId = conversation.id;
     const remainingConversations = conversationHistory.filter((entry) => entry.id !== conversationId && !entry.deleted);
 
-    conversation.deleted = true;
-    conversation.updated_at = new Date().toISOString();
-
     if (currentUser?.id) {
-        try {
-            const messageIds = (conversation.messages || []).map((entry) => entry.id).filter(Boolean);
-            if (messageIds.length) {
-                await supabase.from('ai_chat_history').delete().in('id', messageIds);
-            }
-        } catch (err) {
-            console.warn('Unable to delete persisted conversation rows:', err?.message || err);
+        const messageIds = (conversation.messages || []).map((entry) => entry.id).filter(Boolean);
+        if (messageIds.length) {
+            const { error } = await supabase
+                .from('ai_chat_history')
+                .delete()
+                .in('id', messageIds)
+                .eq('user_id', currentUser.id);
+            if (error) throw error;
         }
     }
 
+    conversation.deleted = true;
+    conversation.updated_at = new Date().toISOString();
     conversationHistory = conversationHistory.filter((entry) => entry.id !== conversationId);
 
     if (remainingConversations.length) {
@@ -1010,6 +1156,7 @@ function setupAuthStateListener() {
 
 document.addEventListener('DOMContentLoaded', async () => {
     hideModalOverlay('Startup begin', 'DOMContentLoaded');
+    setupThemeSwitcher();
 
     try {
         debugLog('START:', 'loadUserProfile');
@@ -1133,6 +1280,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     await safeBootstrap('mode switcher', async () => {
         setupModeSwitcher();
+    });
+
+    await safeBootstrap('AI tools menu', async () => {
+        setupComposerToolsMenu();
     });
 
     await safeBootstrap('topbar controls', async () => {
@@ -1330,19 +1481,40 @@ function renderLimitTracker() {
     }
 }
 
+function getConversationWelcomeMarkup() {
+    return `
+        <div id="welcome-message-card" class="msofi-welcome-card">
+            <img class="msofi-welcome-art" src="../assets/Icon.png?v=2026.1.9" alt="Msofi AI assistant mascot">
+            <p class="msofi-welcome-eyebrow">Your thoughtful AI assistant</p>
+            <h1>How can I help you today?</h1>
+            <p class="msofi-welcome-description">Ask Msofi AI anything. Let’s explore, create and solve problems together.</p>
+            <div class="msofi-starter-prompts" aria-label="Suggested prompts">
+                <button type="button" class="msofi-starter-prompt" data-starter-prompt="Help me write a clear, engaging introduction for an article about a topic I care about.">
+                    <span class="msofi-starter-prompt-title">Writing & creativity</span>
+                    <span>Shape an idea into a first draft</span>
+                </button>
+                <button type="button" class="msofi-starter-prompt" data-starter-prompt="Explain a topic I’m learning in simple steps, then give me a short example.">
+                    <span class="msofi-starter-prompt-title">Learning & research</span>
+                    <span>Understand a new topic, step by step</span>
+                </button>
+                <button type="button" class="msofi-starter-prompt" data-starter-prompt="Help me debug a programming problem. I’ll share the code and explain what I expected to happen.">
+                    <span class="msofi-starter-prompt-title">Programming</span>
+                    <span>Work through a coding challenge</span>
+                </button>
+                <button type="button" class="msofi-starter-prompt" data-starter-prompt="Help me turn a business or project goal into a practical plan with clear next steps.">
+                    <span class="msofi-starter-prompt-title">Business & productivity</span>
+                    <span>Make a practical plan with next steps</span>
+                </button>
+            </div>
+        </div>
+    `;
+}
+
 function showConversationWelcomeCard() {
     const viewport = document.getElementById('messages-viewport');
     if (!viewport) return;
 
-    viewport.innerHTML = `
-        <div id="welcome-message-card" style="max-width: 650px; margin: 40px auto 0; text-align: center; animation: fadeIn 0.6s ease;">
-            <img class="msofi-welcome-art" src="../assets/Icon.png?v=2026.1.9" alt="Msofi AI's friendly digital assistant character">
-            <h2>Meet Msofi AI</h2>
-            <p>
-                Your friendly AI partner for learning, creating, problem-solving, and exploring new ideas. Start a conversation whenever you are ready.
-            </p>
-        </div>
-    `;
+    viewport.innerHTML = getConversationWelcomeMarkup();
 }
 
 function renderPersistedConversationHistory() {
@@ -1580,7 +1752,8 @@ async function incrementUsage(field) {
 // ==========================================
 function setupModeSwitcher() {
     const select = document.getElementById('ai-mode-select');
-    if (!select) return;
+    if (!select || select.dataset.modeSwitcherBound === 'true') return;
+    select.dataset.modeSwitcherBound = 'true';
     const modeLabel = document.querySelector('#msofi-mode-toggle span:first-child');
     const imageModeButton = document.getElementById('composer-image-mode-btn');
 
@@ -1589,6 +1762,9 @@ function setupModeSwitcher() {
         const banner = document.getElementById('ai-disclaimer-banner');
         const selectedOption = select.selectedOptions[0];
         if (modeLabel && selectedOption) modeLabel.textContent = selectedOption.textContent;
+        document.querySelectorAll('[data-ai-mode]').forEach((button) => {
+            button.setAttribute('aria-checked', String(button.dataset.aiMode === mode));
+        });
         if (imageModeButton) {
             const isImageMode = mode === 'image';
             imageModeButton.setAttribute('aria-pressed', String(isImageMode));
@@ -1597,17 +1773,17 @@ function setupModeSwitcher() {
 
         if (!banner) return;
 
-        banner.style.display = 'none';
+        banner.hidden = true;
         banner.innerHTML = '';
 
         if (mode === 'medical') {
-            banner.style.display = 'block';
+            banner.hidden = false;
             banner.innerHTML = `
                 <strong style="color:#000000; text-transform:uppercase; font-size:11px; display:block; margin-bottom:4px;">Medical Information Warning</strong>
                 <span style="font-size:12px; color:var(--text-secondary);">Msofi provides educational biological information only. This service is NOT clinical medical advice, diagnostics, or a therapeutic guide. Consult licensed Malawian medical practitioners for treatments.</span>
             `;
         } else if (mode === 'legal') {
-            banner.style.display = 'block';
+            banner.hidden = false;
             banner.innerHTML = `
                 <strong style="color:#000000; text-transform:uppercase; font-size:11px; display:block; margin-bottom:4px;">Legal Reference Notice</strong>
                 <span style="font-size:12px; color:var(--text-secondary);">Msofi legal search facilitates statute index reading and statutory queries. This tool does not constitute licensed legal advice or legal counsel representation.</span>
@@ -1618,6 +1794,68 @@ function setupModeSwitcher() {
     select.dispatchEvent(new Event('change'));
 }
 
+function setupComposerToolsMenu() {
+    const trigger = document.getElementById('msofi-tools-menu-btn');
+    const menu = document.getElementById('msofi-tools-menu');
+    const select = document.getElementById('ai-mode-select');
+    if (!trigger || !menu || !select || trigger.dataset.menuBound === 'true') return;
+
+    trigger.dataset.menuBound = 'true';
+    const items = Array.from(menu.querySelectorAll('[data-ai-mode]'));
+    const syncSelectedMode = () => {
+        items.forEach((item) => {
+            item.setAttribute('aria-checked', String(item.dataset.aiMode === select.value));
+        });
+    };
+    const closeMenu = (restoreFocus = false) => {
+        menu.hidden = true;
+        trigger.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) trigger.focus();
+    };
+
+    select.addEventListener('change', syncSelectedMode);
+    syncSelectedMode();
+
+    trigger.addEventListener('click', () => {
+        menu.hidden = !menu.hidden;
+        trigger.setAttribute('aria-expanded', String(!menu.hidden));
+        if (!menu.hidden) {
+            items.find((item) => item.dataset.aiMode === select.value)?.focus();
+        }
+    });
+
+    items.forEach((item, index) => {
+        item.addEventListener('click', () => {
+            select.value = item.dataset.aiMode;
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            closeMenu(true);
+        });
+        item.addEventListener('keydown', (event) => {
+            let nextIndex = index;
+            if (event.key === 'ArrowDown') nextIndex = (index + 1) % items.length;
+            else if (event.key === 'ArrowUp') nextIndex = (index - 1 + items.length) % items.length;
+            else if (event.key === 'Home') nextIndex = 0;
+            else if (event.key === 'End') nextIndex = items.length - 1;
+            else if (event.key === 'Escape') {
+                event.preventDefault();
+                closeMenu(true);
+                return;
+            } else {
+                return;
+            }
+            event.preventDefault();
+            items[nextIndex]?.focus();
+        });
+    });
+
+    document.addEventListener('click', (event) => {
+        if (!trigger.contains(event.target) && !menu.contains(event.target)) closeMenu();
+    });
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !menu.hidden) closeMenu(true);
+    });
+}
+
 window.changeAIMode = () => {
     const select = document.getElementById('ai-mode-select');
     if (select) {
@@ -1626,6 +1864,8 @@ window.changeAIMode = () => {
 };
 
 function setupTopbarControls() {
+    if (document.body.dataset.msofiTopbarBound === 'true') return;
+    document.body.dataset.msofiTopbarBound = 'true';
     const modeButton = document.getElementById('msofi-mode-toggle');
     const modeDropdown = document.getElementById('msofi-mode-dropdown');
     const menuButton = document.getElementById('msofi-topbar-menu-btn');
@@ -1647,22 +1887,39 @@ function setupTopbarControls() {
         }
         if (menuButton && menuPanel && !menuButton.contains(event.target) && !menuPanel.contains(event.target)) {
             menuPanel.hidden = true;
+            menuButton.setAttribute('aria-expanded', 'false');
         }
     });
 
     const sidebarToggleBtn = document.getElementById('msofi-sidebar-toggle-btn');
     const sidebarBackdrop = document.getElementById('msofi-sidebar-backdrop');
     const sidebarPanel = document.querySelector('.msofi-sidebar-panel');
+    const sidebarCollapseBtn = document.getElementById('sidebar-collapse-btn');
+    const isMobileSidebar = () => window.innerWidth <= 1024;
     let closeMobileSidebar = () => {};
+
+    const setSidebarCollapsed = (isCollapsed) => {
+        if (!sidebarPanel) return;
+        sidebarPanel.classList.toggle('collapsed', isCollapsed);
+        if (sidebarCollapseBtn) {
+            sidebarCollapseBtn.setAttribute('aria-expanded', String(!isCollapsed));
+            sidebarCollapseBtn.setAttribute('aria-label', isCollapsed ? 'Expand sidebar' : 'Collapse sidebar');
+            sidebarCollapseBtn.setAttribute('title', isCollapsed ? 'Expand sidebar' : 'Collapse sidebar');
+        }
+        sidebarToggleBtn?.setAttribute('aria-expanded', String(!isCollapsed));
+    };
 
     const syncSidebarState = (isOpen) => {
         if (!sidebarPanel) return;
 
-        if (isOpen) {
+        if (isMobileSidebar()) {
             sidebarPanel.classList.remove('collapsed');
-            sidebarPanel.classList.add('mobile-open');
-            document.body.classList.add('mobile-sidebar-open');
-            if (window.innerWidth <= 1024) {
+            sidebarPanel.classList.toggle('mobile-open', isOpen);
+            sidebarPanel.setAttribute('aria-hidden', String(!isOpen));
+            sidebarPanel.setAttribute('aria-modal', String(isOpen));
+            sidebarPanel.setAttribute('role', 'dialog');
+            document.body.classList.toggle('mobile-sidebar-open', isOpen);
+            if (isOpen) {
                 window.requestAnimationFrame(() => {
                     sidebarPanel.style.display = 'flex';
                     sidebarPanel.style.transform = 'translateX(0)';
@@ -1671,16 +1928,6 @@ function setupTopbarControls() {
                     sidebarPanel.style.pointerEvents = 'auto';
                 });
             } else {
-                sidebarPanel.style.display = '';
-                sidebarPanel.style.transform = '';
-                sidebarPanel.style.opacity = '';
-                sidebarPanel.style.visibility = '';
-                sidebarPanel.style.pointerEvents = '';
-            }
-        } else {
-            sidebarPanel.classList.remove('mobile-open');
-            document.body.classList.remove('mobile-sidebar-open');
-            if (window.innerWidth <= 1024) {
                 window.requestAnimationFrame(() => {
                     sidebarPanel.style.display = 'none';
                     sidebarPanel.style.transform = 'translateX(-110%)';
@@ -1688,23 +1935,33 @@ function setupTopbarControls() {
                     sidebarPanel.style.visibility = 'hidden';
                     sidebarPanel.style.pointerEvents = 'none';
                 });
-            } else {
-                sidebarPanel.style.display = '';
-                sidebarPanel.style.transform = '';
-                sidebarPanel.style.opacity = '';
-                sidebarPanel.style.visibility = '';
-                sidebarPanel.style.pointerEvents = '';
             }
+            sidebarToggleBtn?.setAttribute('aria-expanded', String(isOpen));
+            return;
         }
+
+        sidebarPanel.classList.remove('mobile-open');
+        sidebarPanel.setAttribute('aria-hidden', 'false');
+        sidebarPanel.removeAttribute('aria-modal');
+        sidebarPanel.removeAttribute('role');
+        document.body.classList.remove('mobile-sidebar-open');
+        sidebarPanel.style.display = '';
+        sidebarPanel.style.transform = '';
+        sidebarPanel.style.opacity = '';
+        sidebarPanel.style.visibility = '';
+        sidebarPanel.style.pointerEvents = '';
+        if (isOpen) setSidebarCollapsed(false);
+        sidebarToggleBtn?.setAttribute('aria-expanded', String(!sidebarPanel.classList.contains('collapsed')));
     };
 
     const closeSidebar = () => {
+        const focusWasInSidebar = sidebarPanel?.contains(document.activeElement);
         syncSidebarState(false);
         if (sidebarBackdrop) {
             sidebarBackdrop.classList.remove('visible');
             sidebarBackdrop.hidden = true;
         }
-        if (sidebarToggleBtn) sidebarToggleBtn.setAttribute('aria-expanded', 'false');
+        if (focusWasInSidebar) sidebarToggleBtn?.focus();
     };
 
     closeMobileSidebar = closeSidebar;
@@ -1712,41 +1969,48 @@ function setupTopbarControls() {
 
     const openSidebar = () => {
         syncSidebarState(true);
-        if (sidebarBackdrop) {
+        if (isMobileSidebar() && sidebarBackdrop) {
             sidebarBackdrop.classList.add('visible');
             sidebarBackdrop.hidden = false;
         }
-        if (sidebarToggleBtn) sidebarToggleBtn.setAttribute('aria-expanded', 'true');
+        if (isMobileSidebar()) {
+            sidebarPanel?.querySelector('#new-chat-btn')?.focus();
+        }
     };
 
     sidebarToggleBtn?.addEventListener('click', () => {
-        if (sidebarPanel?.classList.contains('mobile-open')) {
-            closeSidebar();
+        if (isMobileSidebar()) {
+            if (sidebarPanel?.classList.contains('mobile-open')) closeSidebar();
+            else openSidebar();
         } else {
-            openSidebar();
+            setSidebarCollapsed(!sidebarPanel?.classList.contains('collapsed'));
         }
     });
 
     sidebarBackdrop?.addEventListener('click', closeSidebar);
 
     menuButton?.addEventListener('click', () => {
-        if (menuPanel) menuPanel.hidden = !menuPanel.hidden;
+        if (!menuPanel) return;
+        menuPanel.hidden = !menuPanel.hidden;
+        menuButton.setAttribute('aria-expanded', String(!menuPanel.hidden));
+        if (!menuPanel.hidden) menuPanel.querySelector('[data-menu-action]')?.focus();
     });
 
     window.addEventListener('resize', () => {
-        if (window.innerWidth > 1024) {
+        if (!isMobileSidebar()) {
             closeSidebar();
-        } else {
-            sidebarPanel?.classList.remove('collapsed');
+        } else if (sidebarPanel) {
+            setSidebarCollapsed(false);
+            sidebarPanel.setAttribute('aria-hidden', 'true');
+            sidebarPanel.style.display = 'none';
+            sidebarBackdrop?.classList.remove('visible');
+            if (sidebarBackdrop) sidebarBackdrop.hidden = true;
+            sidebarToggleBtn?.setAttribute('aria-expanded', 'false');
         }
     });
 
     window.addEventListener('orientationchange', () => {
-        if (window.innerWidth > 1024) {
-            closeSidebar();
-        } else {
-            sidebarPanel?.classList.remove('collapsed');
-        }
+        window.dispatchEvent(new Event('resize'));
     });
 
     document.addEventListener('fullscreenchange', () => {
@@ -1758,7 +2022,38 @@ function setupTopbarControls() {
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') {
             closeSidebar();
+            const menuHadFocus = menuPanel?.contains(document.activeElement);
             if (menuPanel) menuPanel.hidden = true;
+            menuButton?.setAttribute('aria-expanded', 'false');
+            if (menuHadFocus) menuButton?.focus();
+            return;
+        }
+
+        if (menuPanel && !menuPanel.hidden && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+            const items = Array.from(menuPanel.querySelectorAll('[role="menuitem"]'));
+            if (!items.length) return;
+            const activeIndex = items.indexOf(document.activeElement);
+            let nextIndex = activeIndex;
+            if (event.key === 'ArrowDown') nextIndex = activeIndex < 0 ? 0 : (activeIndex + 1) % items.length;
+            else if (event.key === 'ArrowUp') nextIndex = activeIndex < 0 ? items.length - 1 : (activeIndex - 1 + items.length) % items.length;
+            else if (event.key === 'Home') nextIndex = 0;
+            else if (event.key === 'End') nextIndex = items.length - 1;
+            event.preventDefault();
+            items[nextIndex]?.focus();
+        }
+        if (event.key === 'Tab' && isMobileSidebar() && sidebarPanel?.classList.contains('mobile-open')) {
+            const focusable = Array.from(sidebarPanel.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+                .filter((element) => element.offsetParent !== null);
+            if (!focusable.length) return;
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (event.shiftKey && (document.activeElement === first || !sidebarPanel.contains(document.activeElement))) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
         }
     });
 
@@ -1766,6 +2061,8 @@ function setupTopbarControls() {
         actionButton.addEventListener('click', async () => {
             const action = actionButton.dataset.menuAction;
             menuPanel.hidden = true;
+            menuButton?.setAttribute('aria-expanded', 'false');
+            menuButton?.focus();
 
             if (action === 'profile') {
                 openProfileModal('overview');
@@ -1778,6 +2075,10 @@ function setupTopbarControls() {
                 openConversationSearchPanel();
                 searchInput?.focus();
                 searchInput?.select();
+                return;
+            }
+            if (action === 'rename') {
+                renameActiveConversation();
                 return;
             }
             if (action === 'export') {
@@ -1794,16 +2095,11 @@ function setupTopbarControls() {
             }
             if (action === 'clear-current') {
                 showConfirmation({
-                    title: 'Clear current conversation',
-                    body: 'This will clear the visible chat and reset the current workspace view.',
-                    confirmLabel: 'Clear now',
+                    title: 'Start a new conversation?',
+                    body: 'Your current conversation will remain in recent chats.',
+                    confirmLabel: 'New chat',
                     onConfirm: () => {
-                        const viewport = document.getElementById('messages-viewport');
-                        if (viewport) {
-                            viewport.innerHTML = '';
-                            showConversationWelcomeCard();
-                        }
-                        showFeedback({ title: 'Conversation cleared', body: 'The current conversation view has been reset.', tone: 'success' });
+                        startNewConversation();
                     }
                 });
                 return;
@@ -1848,22 +2144,30 @@ function setupTopbarControls() {
     });
 
     shareBtn?.addEventListener('click', async () => {
-        const messageText = document.querySelector('.ai-message-bubble:last-child .ai-message-body')?.textContent || 'Msofi AI workspace';
+        const conversation = getConversationById(activeConversationId);
+        const messageText = (conversation?.messages || [])
+            .map((turn) => [`You: ${turn.prompt}`, `Msofi AI: ${turn.response}`].filter(Boolean).join('\n\n'))
+            .filter(Boolean)
+            .join('\n\n') || 'Msofi AI workspace';
         try {
             if (navigator.share) {
-                await navigator.share({ title: 'Msofi AI workspace', text: messageText });
+                await navigator.share({ title: conversation?.title || 'Msofi AI conversation', text: messageText });
             } else {
                 await navigator.clipboard.writeText(messageText);
-                showFeedback({ title: 'Shared', body: 'The workspace summary was copied to your clipboard.', tone: 'success' });
+                showFeedback({ title: 'Conversation copied', body: 'The active conversation was copied to your clipboard.', tone: 'success' });
             }
         } catch (err) {
-            showFeedback({ title: 'Share failed', body: err?.message || 'Unable to share right now.', tone: 'error' });
+            if (err?.name !== 'AbortError') {
+                showFeedback({ title: 'Share failed', body: err?.message || 'Unable to share right now.', tone: 'error' });
+            }
         }
     });
 
     upgradeBtn?.addEventListener('click', () => {
         window.location.href = '../pages/payments.html';
     });
+
+    syncSidebarState(!isMobileSidebar() && !sidebarPanel?.classList.contains('collapsed'));
 }
 
 // ==========================================
@@ -1944,6 +2248,8 @@ function setMenuState() {
 }
 
 function setupAccountMenu() {
+    if (document.body.dataset.msofiAccountMenuBound === 'true') return;
+    document.body.dataset.msofiAccountMenuBound = 'true';
     const sidebarProfileTrigger = document.querySelector('.msofi-sidebar-profile-trigger');
 
     sidebarProfileTrigger?.addEventListener('click', () => {
@@ -1959,16 +2265,7 @@ function setupChatLifecycle() {
 
     if (newChatBtn) {
         newChatBtn.addEventListener('click', () => {
-            const nextConversationId = createConversationId();
-            activeConversationId = nextConversationId;
-            activeLibraryDocumentId = null;
-            pendingLibraryResults = null;
-            pendingLibraryQuery = null;
-            const newConversation = createConversationRecord(nextConversationId, 'New Conversation');
-            conversationHistory = [newConversation, ...conversationHistory.filter((entry) => entry.id !== nextConversationId)];
-            persistedConversationTurns = [];
-            showConversationWelcomeCard();
-            renderConversationHistoryList();
+            startNewConversation();
         });
     }
 
@@ -2015,6 +2312,8 @@ function setupChatLifecycle() {
 }
 
 function setupSidebarNavigation() {
+    if (document.body.dataset.msofiSidebarNavigationBound === 'true') return;
+    document.body.dataset.msofiSidebarNavigationBound = 'true';
     const sidebar = document.querySelector('.msofi-sidebar-panel');
     const closeDrawerOnSelection = () => {
         if (window.innerWidth <= 1024) {
@@ -2029,7 +2328,11 @@ function setupSidebarNavigation() {
     if (collapseBtn && sidebar) {
         collapseBtn.addEventListener('click', () => {
             if (window.innerWidth > 1024) {
-                sidebar.classList.toggle('collapsed');
+                const isCollapsed = sidebar.classList.toggle('collapsed');
+                collapseBtn.setAttribute('aria-expanded', String(!isCollapsed));
+                collapseBtn.setAttribute('aria-label', isCollapsed ? 'Expand sidebar' : 'Collapse sidebar');
+                collapseBtn.setAttribute('title', isCollapsed ? 'Expand sidebar' : 'Collapse sidebar');
+                document.getElementById('msofi-sidebar-toggle-btn')?.setAttribute('aria-expanded', String(!isCollapsed));
             } else {
                 window.closeMsofiMobileSidebar?.();
             }
@@ -2051,14 +2354,6 @@ function setupSidebarNavigation() {
         window.changeAIMode();
     });
 
-    const searchButton = document.querySelector('.msofi-sidebar-search');
-    searchButton?.addEventListener('click', () => {
-        const historySection = document.getElementById('conversation-history-section');
-        historySection?.removeAttribute('hidden');
-        openConversationSearchPanel();
-        closeDrawerOnSelection();
-    });
-
     navButtons.forEach((button) => {
         button.addEventListener('click', () => {
             const action = button.dataset.sidebarAction;
@@ -2066,7 +2361,6 @@ function setupSidebarNavigation() {
                 const historySection = document.getElementById('conversation-history-section');
                 historySection?.removeAttribute('hidden');
                 openConversationSearchPanel();
-                closeDrawerOnSelection();
                 return;
             }
 
@@ -2188,6 +2482,7 @@ function renderConversationSearchResults() {
             if (!conversation) return;
             setActiveConversation(conversationId);
             closeConversationSearchPanel();
+            closeDrawerOnSelection();
         });
     });
 }
@@ -2196,7 +2491,8 @@ function setupConversationHistorySearch() {
     const searchInput = document.getElementById('conversation-search-panel-input');
     const closeBtn = document.getElementById('conversation-search-close-btn');
     const panel = document.getElementById('conversation-search-panel');
-    if (!searchInput || !panel) return;
+    if (!searchInput || !panel || searchInput.dataset.searchBound === 'true') return;
+    searchInput.dataset.searchBound = 'true';
 
     searchInput.addEventListener('input', () => {
         sidebarSearchActiveIndex = -1;
@@ -2246,26 +2542,30 @@ function setupAttachmentFlow() {
     const cancelBtn = document.getElementById('cancel-attachment-btn');
     const trigger = document.getElementById('attachment-menu-trigger');
 
-    if (!fileUploader || !previewBox || !previewName || !cancelBtn || !trigger) return;
+    if (!fileUploader || !previewBox || !previewName || !cancelBtn || !trigger || trigger.dataset.attachmentBound === 'true') return;
+    trigger.dataset.attachmentBound = 'true';
 
     const attachmentMenuOptions = [
-        { id: 'document', label: 'Upload Document', icon: '📄', accept: '.pdf,.doc,.docx,.txt,.rtf,.odt', description: 'PDF, DOC, DOCX, TXT, RTF, ODT' },
-        { id: 'image', label: 'Upload Image', icon: '🖼', accept: 'image/*', description: 'JPG, JPEG, PNG, GIF, WEBP, BMP' },
-        { id: 'video', label: 'Upload Video', icon: '🎥', accept: 'video/*', description: 'MP4, MOV, AVI, MKV, WEBM' },
-        { id: 'audio', label: 'Upload Audio', icon: '🎵', accept: 'audio/*', description: 'MP3, WAV, AAC, OGG, M4A' },
-        { id: 'spreadsheet', label: 'Upload Spreadsheet', icon: '📊', accept: '.xls,.xlsx,.csv,.ods', description: 'XLS, XLSX, CSV, ODS' },
-        { id: 'presentation', label: 'Upload Presentation', icon: '📽', accept: '.ppt,.pptx,.odp', description: 'PPT, PPTX, ODP' },
-        { id: 'any', label: 'Upload Any File', icon: '📦', accept: '*/*', description: 'All supported files' }
+        { id: 'document', label: 'Upload document', accept: '.pdf,.doc,.docx,.txt,.rtf,.odt', description: 'PDF, DOC, DOCX, TXT, RTF, ODT' },
+        { id: 'image', label: 'Upload image', accept: 'image/*', description: 'JPG, JPEG, PNG, GIF, WEBP, BMP' },
+        { id: 'video', label: 'Upload video', accept: 'video/*', description: 'MP4, MOV, AVI, MKV, WEBM' },
+        { id: 'audio', label: 'Upload audio', accept: 'audio/*', description: 'MP3, WAV, AAC, OGG, M4A' },
+        { id: 'spreadsheet', label: 'Upload spreadsheet', accept: '.xls,.xlsx,.csv,.ods', description: 'XLS, XLSX, CSV, ODS' },
+        { id: 'presentation', label: 'Upload presentation', accept: '.ppt,.pptx,.odp', description: 'PPT, PPTX, ODP' },
+        { id: 'any', label: 'Upload another file', accept: '*/*', description: 'Other supported formats' }
     ];
 
     let activeMenu = null;
 
-    const closeMenu = () => {
+    const closeMenu = (restoreFocus = false) => {
         if (activeMenu) {
             activeMenu.remove();
             activeMenu = null;
         }
         document.removeEventListener('mousedown', handleOutsideClick);
+        document.removeEventListener('focusin', handleOutsideClick);
+        trigger.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) trigger.focus();
     };
 
     const handleOutsideClick = (event) => {
@@ -2279,52 +2579,35 @@ function setupAttachmentFlow() {
 
         const rect = trigger.getBoundingClientRect();
         const menu = document.createElement('div');
+        menu.id = 'msofi-attachment-menu';
+        menu.className = 'msofi-composer-menu msofi-attachment-menu';
+        menu.setAttribute('aria-label', 'Add an attachment');
         menu.setAttribute('role', 'menu');
-        menu.style.cssText = [
-            'position: fixed',
-            'z-index: 2147483647',
-            'left: 0',
-            'top: 0',
-            'min-width: 260px',
-            'padding: 8px',
-            'background: #ffffff',
-            'border: 1px solid rgba(0, 0, 0, 0.16)',
-            'border-radius: 14px',
-            'box-shadow: 0 18px 42px rgba(0, 0, 0, 0.14)',
-            'display: grid',
-            'gap: 6px',
-            'opacity: 0',
-            'transform: translateY(8px) scale(0.98)',
-            'transition: opacity 160ms ease, transform 160ms ease'
-        ].join(';');
-
-        menu.innerHTML = attachmentMenuOptions.map((option) => `
-            <button type="button" class="msofi-attachment-menu-item" data-attachment-option="${option.id}" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 10px 12px; border: 1px solid rgba(0, 0, 0, 0.12); border-radius: 10px; background: #ffffff; color: #000000; cursor: pointer; text-align: left; font-size: 13px; line-height: 1.3;">
-                <span style="display:flex; align-items:center; gap:10px; min-width:0;">
-                    <span style="font-size:16px; line-height:1;">${option.icon}</span>
-                    <span style="display:flex; flex-direction:column; min-width:0;">
-                        <span style="font-weight:600; color:#000;">${option.label}</span>
-                        <span style="font-size:11px; color:rgba(0,0,0,0.65); margin-top:2px;">${option.description}</span>
+        menu.innerHTML = `
+            <p class="msofi-composer-menu-heading">Add an attachment</p>
+            ${attachmentMenuOptions.map((option) => `
+                <button type="button" role="menuitem" class="msofi-attachment-menu-item" data-attachment-option="${option.id}">
+                    <span class="msofi-attachment-menu-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"></path><path d="M14 3v6h6M9 14h6M9 17h6"></path></svg>
                     </span>
-                </span>
-                <span style="font-size:14px; color:#000;">›</span>
-            </button>
-        `).join('');
+                    <span class="msofi-attachment-menu-copy">
+                        <span class="msofi-attachment-menu-title">${option.label}</span>
+                        <span class="msofi-attachment-menu-description">${option.description}</span>
+                    </span>
+                </button>
+            `).join('')}
+        `;
 
         document.body.appendChild(menu);
-        const menuHeight = menu.offsetHeight || 260;
-        const menuWidth = menu.offsetWidth || 260;
-        const left = Math.min(rect.left, window.innerWidth - menuWidth - 16);
-        const top = Math.max(16, rect.top - menuHeight - 12);
-        menu.style.left = `${Math.max(16, left)}px`;
-        menu.style.top = `${top}px`;
-        requestAnimationFrame(() => {
-            menu.style.opacity = '1';
-            menu.style.transform = 'translateY(0) scale(1)';
-        });
+        const menuHeight = Math.min(menu.offsetHeight || 420, window.innerHeight - 32);
+        menu.style.left = `${Math.max(16, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 16))}px`;
+        menu.style.top = `${Math.max(16, rect.top - menuHeight - 10)}px`;
 
         activeMenu = menu;
+        trigger.setAttribute('aria-expanded', 'true');
         document.addEventListener('mousedown', handleOutsideClick);
+        document.addEventListener('focusin', handleOutsideClick);
+        menu.querySelector('[data-attachment-option]')?.focus();
 
         menu.querySelectorAll('[data-attachment-option]').forEach((button) => {
             button.addEventListener('click', () => {
@@ -2334,6 +2617,24 @@ function setupAttachmentFlow() {
                 closeMenu();
                 fileUploader.accept = selectedOption.accept || '';
                 fileUploader.click();
+            });
+            button.addEventListener('keydown', (event) => {
+                const buttons = Array.from(menu.querySelectorAll('[data-attachment-option]'));
+                const index = buttons.indexOf(button);
+                let nextIndex = index;
+                if (event.key === 'ArrowDown') nextIndex = (index + 1) % buttons.length;
+                else if (event.key === 'ArrowUp') nextIndex = (index - 1 + buttons.length) % buttons.length;
+                else if (event.key === 'Home') nextIndex = 0;
+                else if (event.key === 'End') nextIndex = buttons.length - 1;
+                else if (event.key === 'Escape') {
+                    event.preventDefault();
+                    closeMenu(true);
+                    return;
+                } else {
+                    return;
+                }
+                event.preventDefault();
+                buttons[nextIndex]?.focus();
             });
         });
     };
@@ -2348,21 +2649,9 @@ function setupAttachmentFlow() {
         openMenu();
     });
 
-    trigger.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            event.stopPropagation();
-            if (activeMenu) {
-                closeMenu();
-                return;
-            }
-            openMenu();
-        }
-    });
-
     document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') {
-            closeMenu();
+        if (event.key === 'Escape' && activeMenu) {
+            closeMenu(true);
         }
     });
 
@@ -2379,13 +2668,15 @@ function setupAttachmentFlow() {
 
         attachedFileInstance = file;
         previewName.textContent = `${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
-        previewBox.style.display = 'flex';
+        previewBox.hidden = false;
+        document.getElementById('chat-text-input')?.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
     cancelBtn.addEventListener('click', () => {
         attachedFileInstance = null;
         fileUploader.value = '';
-        previewBox.style.display = 'none';
+        previewBox.hidden = true;
+        document.getElementById('chat-text-input')?.dispatchEvent(new Event('input', { bubbles: true }));
     });
 }
 
@@ -2396,7 +2687,8 @@ function setupVoiceInput() {
     const voiceBtn = document.getElementById('voice-input-btn');
     const textInput = document.getElementById('chat-text-input');
 
-    if (!voiceBtn || !textInput) return;
+    if (!voiceBtn || !textInput || voiceBtn.dataset.voiceBound === 'true') return;
+    voiceBtn.dataset.voiceBound = 'true';
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
@@ -2412,6 +2704,8 @@ function setupVoiceInput() {
     const setListeningState = (isListening) => {
         voiceBtn.classList.toggle('is-listening', isListening);
         voiceBtn.setAttribute('aria-pressed', String(isListening));
+        voiceBtn.setAttribute('aria-label', isListening ? 'Stop voice input' : 'Start voice input');
+        voiceBtn.setAttribute('title', isListening ? 'Stop voice input' : 'Voice input');
     };
 
     const syncComposerState = () => {
@@ -2426,8 +2720,20 @@ function setupVoiceInput() {
         setListeningState(true);
     };
 
-    recognition.onerror = () => {
+    recognition.onerror = (event) => {
         setListeningState(false);
+        const messages = {
+            'not-allowed': 'Microphone access was denied. Allow microphone access in your browser settings to use voice input.',
+            'service-not-allowed': 'The browser speech recognition service is not available.',
+            'no-speech': 'No speech was detected. Try again when you are ready.'
+        };
+        if (event.error !== 'aborted') {
+            showFeedback({
+                title: 'Voice input unavailable',
+                body: messages[event.error] || 'Speech recognition could not start. Please try again.',
+                tone: 'warning'
+            });
+        }
     };
 
     recognition.onend = () => {
@@ -2435,8 +2741,11 @@ function setupVoiceInput() {
     };
 
     recognition.onresult = (event) => {
-        textInput.value = event.results[0][0].transcript;
-        syncComposerState();
+        const transcript = event.results?.[0]?.[0]?.transcript;
+        if (!transcript) return;
+        textInput.value = [textInput.value.trim(), transcript].filter(Boolean).join(' ');
+        textInput.dispatchEvent(new Event('input', { bubbles: true }));
+        textInput.focus();
     };
 
     voiceBtn.addEventListener('click', () => {
@@ -2444,7 +2753,12 @@ function setupVoiceInput() {
             recognition.stop();
             return;
         }
-        recognition.start();
+        try {
+            recognition.start();
+        } catch (error) {
+            console.error('Unable to start voice input:', error);
+            showFeedback({ title: 'Voice input unavailable', body: error.message || 'Speech recognition could not start.', tone: 'error' });
+        }
     });
 
     textInput.addEventListener('input', syncComposerState);
@@ -2555,7 +2869,7 @@ function buildMarkdownBlocks(text) {
     const raw = String(text || '').trim();
     if (!raw) return [];
 
-    if (/<\/?[a-z][\s\S]*>/i.test(raw) && !/^\s*(#{1,3}\s|[-*]\s|\d+\.\s|```|[|].*[|])/.test(raw)) {
+    if (/<\/?[a-z][\s\S]*>/i.test(raw) && !/^\s*(#{1,6}\s|[-*]\s|\d+\.\s|```|[|].*[|])/.test(raw)) {
         return [{ type: 'html', html: raw, text: raw }];
     }
 
@@ -2589,9 +2903,9 @@ function buildMarkdownBlocks(text) {
             continue;
         }
 
-        if (/^#{1,3}\s+/.test(trimmed)) {
-            const level = trimmed.match(/^#{1,3}/)[0].length;
-            const headingText = trimmed.replace(/^#{1,3}\s+/, '');
+        if (/^#{1,6}\s+/.test(trimmed)) {
+            const level = trimmed.match(/^#{1,6}/)[0].length;
+            const headingText = trimmed.replace(/^#{1,6}\s+/, '');
             blocks.push({
                 type: 'heading',
                 html: `<h${level} class="ai-markdown-heading">${renderInlineMarkdown(headingText)}</h${level}>`,
@@ -2599,6 +2913,21 @@ function buildMarkdownBlocks(text) {
                 level
             });
             index += 1;
+            continue;
+        }
+
+        if (/^>\s?/.test(trimmed)) {
+            const quoteLines = [];
+            while (index < lines.length && /^>\s?/.test(lines[index].trim())) {
+                quoteLines.push(lines[index].trim().replace(/^>\s?/, ''));
+                index += 1;
+            }
+            const quoteText = quoteLines.join('\n');
+            blocks.push({
+                type: 'blockquote',
+                html: `<blockquote class="ai-markdown-blockquote">${quoteLines.map(renderInlineMarkdown).join('<br>')}</blockquote>`,
+                text: quoteText
+            });
             continue;
         }
 
@@ -2652,7 +2981,7 @@ function buildMarkdownBlocks(text) {
         while (index < lines.length) {
             const currentLine = lines[index].trim();
             if (!currentLine) break;
-            if (/^(#{1,3}\s+|```|\||(?:[-*]|\d+)\s+)/.test(currentLine)) break;
+            if (/^(#{1,6}\s+|>|```|\||(?:[-*]|\d+\.)\s+)/.test(currentLine)) break;
             paragraphLines.push(currentLine);
             index += 1;
         }
@@ -2695,6 +3024,10 @@ function stripMessageMarkup(text) {
 function getMessageActionIcon(action) {
     const commonStroke = 'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"';
 
+    if (action === 'edit') {
+        return `<svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" ${commonStroke}><path d="m14 5 5 5M4 20l4.3-.9L19 8.4a2.1 2.1 0 0 0-3-3L5.3 16.1 4 20Z"></path></svg>`;
+    }
+
     if (action === 'copy') {
         return `<svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" ${commonStroke}><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"></path></svg>`;
     }
@@ -2715,33 +3048,32 @@ function getMessageActionIcon(action) {
 }
 
 function buildMessageToolbarHtml(messageText, sender = 'user') {
-    const safeMessageText = escapeHtml(stripMessageMarkup(messageText || '')).trim();
     const isAssistant = sender === 'assistant' || sender === 'msofi';
+    const plainMessage = isAssistant ? stripMessageMarkup(messageText || '') : String(messageText || '');
+    const safeMessageText = escapeHtml(plainMessage).trim();
+    const buttons = isAssistant
+        ? [
+            ['copy', 'Copy response'],
+            ['thumbs-up', 'Helpful response'],
+            ['thumbs-down', 'Not helpful'],
+            ['regenerate', 'Ask again'],
+            ['share', 'Share response']
+        ]
+        : [
+            ['copy', 'Copy message'],
+            ['edit', 'Edit in composer']
+        ];
 
     return `
-        <div class="ai-message-toolbar" aria-label="Message actions">
-            <button class="ai-message-action" type="button" data-message-action="copy" data-message-text="${safeMessageText}" title="Copy">
-                <span class="ai-message-action-icon" aria-hidden="true">${getMessageActionIcon('copy')}</span>
-            </button>
-            <button class="ai-message-action" type="button" data-message-action="thumbs-up" data-message-text="${safeMessageText}" title="Helpful">
-                <span class="ai-message-action-icon" aria-hidden="true">${getMessageActionIcon('thumbs-up')}</span>
-            </button>
-            <button class="ai-message-action" type="button" data-message-action="thumbs-down" data-message-text="${safeMessageText}" title="Not helpful">
-                <span class="ai-message-action-icon" aria-hidden="true">${getMessageActionIcon('thumbs-down')}</span>
-            </button>
-            <button class="ai-message-action" type="button" data-message-action="regenerate" data-message-text="${safeMessageText}" title="${isAssistant ? 'Regenerate response' : 'Try again'}">
-                <span class="ai-message-action-icon" aria-hidden="true">${getMessageActionIcon('regenerate')}</span>
-            </button>
-            <button class="ai-message-action" type="button" data-message-action="share" data-message-text="${safeMessageText}" title="Share">
-                <span class="ai-message-action-icon" aria-hidden="true">${getMessageActionIcon('share')}</span>
-            </button>
+        <div class="ai-message-toolbar" role="group" aria-label="Message actions">
+            ${buttons.map(([action, label]) => `
+                <button class="ai-message-action" type="button" data-message-action="${action}" data-message-text="${safeMessageText}" aria-label="${label}" title="${label}"${action === 'thumbs-up' || action === 'thumbs-down' ? ' aria-pressed="false"' : ''}>
+                    <span class="ai-message-action-icon" aria-hidden="true">${getMessageActionIcon(action)}</span>
+                </button>
+            `).join('')}
         </div>
     `;
 }
-
-let streamViewportFollowRaf = null;
-let streamViewportFollowActive = false;
-let lastStreamViewportHeight = 0;
 
 function isViewportNearBottom(viewport, threshold = SCROLL_BOTTOM_DISTANCE) {
     return viewport.scrollHeight - (viewport.scrollTop + viewport.clientHeight) <= threshold;
@@ -2803,76 +3135,22 @@ function createScrollToBottomButton() {
     document.body.appendChild(scrollToBottomButton);
 }
 
-function stopStreamViewportFollow() {
-    if (streamViewportFollowRaf !== null) {
-        window.cancelAnimationFrame(streamViewportFollowRaf);
-        streamViewportFollowRaf = null;
-    }
-    streamViewportFollowActive = false;
-}
-
-function beginStreamViewportFollow() {
-    const viewport = document.getElementById('messages-viewport');
-    if (!viewport || suppressAutoScroll) return;
-
-    lastStreamViewportHeight = viewport.scrollHeight;
-    streamViewportFollowActive = true;
-    stopStreamViewportFollow();
-    streamViewportFollowRaf = window.requestAnimationFrame(stepStreamViewportFollow);
-}
-
-function stepStreamViewportFollow() {
-    const viewport = document.getElementById('messages-viewport');
-    if (!viewport || !streamViewportFollowActive || suppressAutoScroll) {
-        streamViewportFollowRaf = null;
-        return;
-    }
-
-    const targetTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight - 18);
-    const currentTop = viewport.scrollTop;
-    const delta = targetTop - currentTop;
-
-    if (delta <= 0.5) {
-        viewport.scrollTop = viewport.scrollHeight;
-        streamViewportFollowRaf = null;
-        return;
-    }
-
-    const smoothFactor = Math.min(0.16, Math.max(0.06, Math.abs(delta) / 420));
-    viewport.scrollTop = currentTop + (delta * smoothFactor);
-    lastStreamViewportHeight = viewport.scrollHeight;
-    streamViewportFollowRaf = window.requestAnimationFrame(stepStreamViewportFollow);
-}
-
 function scrollMessagesViewport(force = false) {
     const viewport = document.getElementById('messages-viewport');
-    if (!viewport || suppressAutoScroll) return;
-
-    const distanceFromBottom = viewport.scrollHeight - (viewport.scrollTop + viewport.clientHeight);
-    if (!force && distanceFromBottom > SCROLL_BOTTOM_DISTANCE) return;
-
-    if (streamViewportFollowRaf === null) {
-        beginStreamViewportFollow();
-    }
+    if (!viewport || (!force && suppressAutoScroll)) return;
+    scrollViewportToBottom(force);
 }
 
 function setupMessageViewportAutoScroll() {
     const viewport = document.getElementById('messages-viewport');
-    if (!viewport) return;
+    if (!viewport || viewport.dataset.autoScrollBound === 'true') return;
 
+    viewport.dataset.autoScrollBound = 'true';
     createScrollToBottomButton();
     updateScrollToBottomButton();
 
     viewport.addEventListener('scroll', () => {
-        const distanceFromBottom = viewport.scrollHeight - (viewport.scrollTop + viewport.clientHeight);
-        suppressAutoScroll = distanceFromBottom > SCROLL_BOTTOM_DISTANCE;
-
-        if (suppressAutoScroll) {
-            stopStreamViewportFollow();
-        } else if (streamViewportFollowActive && streamViewportFollowRaf === null) {
-            beginStreamViewportFollow();
-        }
-
+        suppressAutoScroll = !isViewportNearBottom(viewport);
         updateScrollToBottomButton();
     }, { passive: true });
 }
@@ -2889,15 +3167,14 @@ function appendTypingIndicatorBubble(anchorBubble = null) {
     bubble.dataset.role = 'assistant';
     bubble.dataset.messageId = `msg-${Date.now()}-${messageToolbarSequence++}`;
     bubble.innerHTML = `
-        <strong class="ai-bubble-label">Msofi AI</strong>
+        <div class="ai-assistant-heading"><img class="ai-assistant-mark" src="../assets/Icon.png" alt=""><strong class="ai-bubble-label">Msofi AI</strong></div>
         <div class="ai-response-stream">
-            <div class="typing-indicator" role="status" aria-live="polite">
+            <div class="typing-indicator" role="status" aria-label="Msofi AI is responding" aria-live="polite">
                 <span class="typing-dot"></span>
                 <span class="typing-dot"></span>
                 <span class="typing-dot"></span>
             </div>
         </div>
-        ${buildMessageToolbarHtml('', 'assistant')}
     `;
 
     if (anchorBubble && anchorBubble.parentNode === viewport) {
@@ -2910,156 +3187,18 @@ function appendTypingIndicatorBubble(anchorBubble = null) {
     return bubble;
 }
 
-function revealTextIntoElement(element, fullText, speed = 16, onComplete = () => {}, finalHtml = '') {
-    let index = 0;
-    element.textContent = '';
-
-    const tick = () => {
-        if (index >= fullText.length) {
-            if (finalHtml) {
-                element.innerHTML = finalHtml;
-            } else {
-                element.textContent = fullText;
-            }
-            onComplete();
-            return;
-        }
-
-        const step = fullText.slice(index, index + 2);
-        index += step.length;
-        element.textContent = element.textContent + step;
-        scrollMessagesViewport(false);
-        window.setTimeout(tick, speed);
-    };
-
-    tick();
-}
-
-function streamMarkdownBlock(block, streamHost, onComplete) {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'ai-markdown-block';
-    streamHost.appendChild(wrapper);
-
-    if (block.type === 'html') {
-        const element = document.createElement('div');
-        element.className = 'ai-markdown-block';
-        wrapper.appendChild(element);
-        element.innerHTML = block.html || '';
-        onComplete();
-        return;
-    }
-
-    if (block.type === 'heading') {
-        const element = document.createElement(`h${block.level || 2}`);
-        element.className = 'ai-markdown-heading';
-        wrapper.appendChild(element);
-        revealTextIntoElement(element, block.text || '', 16, onComplete, renderInlineMarkdown(block.text || ''));
-        return;
-    }
-
-    if (block.type === 'code') {
-        const element = document.createElement('pre');
-        element.className = 'ai-code-block';
-        wrapper.appendChild(element);
-        revealTextIntoElement(element, block.text || '', 8, onComplete);
-        return;
-    }
-
-    if (block.type === 'list') {
-        const listTag = block.items?.[0] && /^\d+\./.test(block.items[0]) ? 'ol' : 'ul';
-        const listElement = document.createElement(listTag);
-        listElement.className = 'ai-markdown-list';
-        wrapper.appendChild(listElement);
-
-        const items = block.items || [];
-        let itemIndex = 0;
-
-        const revealNextItem = () => {
-            if (itemIndex >= items.length) {
-                onComplete();
-                return;
-            }
-
-            const item = document.createElement('li');
-            listElement.appendChild(item);
-            const itemText = items[itemIndex] || '';
-            revealTextIntoElement(item, itemText, 12, () => {
-                itemIndex += 1;
-                revealNextItem();
-            }, renderInlineMarkdown(itemText));
-        };
-
-        revealNextItem();
-        return;
-    }
-
-    if (block.type === 'table') {
-        const table = document.createElement('table');
-        table.className = 'ai-markdown-table';
-        wrapper.appendChild(table);
-
-        const thead = document.createElement('thead');
-        const headerRow = document.createElement('tr');
-        block.header?.forEach((cell) => {
-            const th = document.createElement('th');
-            headerRow.appendChild(th);
-            revealTextIntoElement(th, cell, 12, () => {}, renderInlineMarkdown(cell));
-        });
-        thead.appendChild(headerRow);
-        table.appendChild(thead);
-
-        const tbody = document.createElement('tbody');
-        table.appendChild(tbody);
-
-        let rowIndex = 0;
-        const revealNextRow = () => {
-            if (rowIndex >= (block.rows || []).length) {
-                onComplete();
-                return;
-            }
-
-            const row = document.createElement('tr');
-            tbody.appendChild(row);
-            const cells = block.rows[rowIndex] || [];
-            let cellIndex = 0;
-            const revealNextCell = () => {
-                if (cellIndex >= cells.length) {
-                    rowIndex += 1;
-                    revealNextRow();
-                    return;
-                }
-                const cell = document.createElement('td');
-                row.appendChild(cell);
-                revealTextIntoElement(cell, cells[cellIndex], 10, () => {
-                    cellIndex += 1;
-                    revealNextCell();
-                }, renderInlineMarkdown(cells[cellIndex]));
-            };
-            revealNextCell();
-        };
-
-        revealNextRow();
-        return;
-    }
-
-    const paragraphElement = document.createElement('p');
-    paragraphElement.className = 'ai-markdown-paragraph';
-    wrapper.appendChild(paragraphElement);
-    revealTextIntoElement(paragraphElement, block.text || '', 16, onComplete, renderInlineMarkdown(block.text || ''));
-}
-
 function addDeveloperAttribution(bubble) {
     if (!bubble || bubble.dataset.developerAttribution === 'true') return;
     const attribution = document.createElement('div');
     attribution.className = 'ai-message-attribution';
-    attribution.innerHTML = '<strong>Msofi AI</strong><span>Developed by Genius Malawi</span>';
+    attribution.innerHTML = '<strong>Msofi AI</strong><span>Developed by Abraham Msofi</span>';
     const streamHost = bubble.querySelector('.ai-response-stream');
     if (streamHost) streamHost.insertAdjacentElement('afterend', attribution);
     else bubble.appendChild(attribution);
     bubble.dataset.developerAttribution = 'true';
 }
 
-function streamAssistantResponseBubble(bubble, text, isCode = false) {
+function renderAssistantResponseBubble(bubble, text, isCode = false) {
     if (!bubble) return;
 
     const streamHost = bubble.querySelector('.ai-response-stream');
@@ -3068,48 +3207,17 @@ function streamAssistantResponseBubble(bubble, text, isCode = false) {
     const raw = String(text || '').trim();
     if (!raw) {
         streamHost.innerHTML = '<p class="ai-markdown-paragraph">No response received.</p>';
-        addDeveloperAttribution(bubble);
-        return;
+    } else {
+        streamHost.innerHTML = isCode
+            ? `<pre class="ai-code-block">${escapeHtml(raw)}</pre>`
+            : formatAssistantResponse(raw);
     }
 
-    streamViewportFollowActive = true;
     bubble.dataset.messageText = raw;
-    const toolbarButtons = bubble.querySelectorAll('[data-message-action]');
-    toolbarButtons.forEach((button) => {
-        button.dataset.messageText = escapeHtml(stripMessageMarkup(raw));
-    });
-
-    const blocks = buildMarkdownBlocks(raw);
-    const hasMarkdown = blocks.length > 0;
-    const displayBlocks = isCode
-        ? [{ type: 'code', text: raw, html: `<pre class="ai-code-block">${escapeHtml(raw)}</pre>` }]
-        : (hasMarkdown ? blocks : [{ type: 'paragraph', text: raw }]);
-
-    streamHost.innerHTML = '';
-
-    let blockIndex = 0;
-    const processNextBlock = () => {
-        if (blockIndex >= displayBlocks.length) {
-            bubble.classList.add('stream-complete');
-            stopStreamViewportFollow();
-            streamViewportFollowActive = false;
-            addDeveloperAttribution(bubble);
-            return;
-        }
-
-        const block = displayBlocks[blockIndex];
-        streamMarkdownBlock(block, streamHost, () => {
-            blockIndex += 1;
-            if (!streamViewportFollowActive) {
-                streamViewportFollowActive = true;
-                beginStreamViewportFollow();
-            }
-            window.setTimeout(processNextBlock, 120);
-        });
-    };
-
-    beginStreamViewportFollow();
-    processNextBlock();
+    addDeveloperAttribution(bubble);
+    bubble.insertAdjacentHTML('beforeend', buildMessageToolbarHtml(raw, 'assistant'));
+    bubble.classList.add('stream-complete');
+    scrollMessagesViewport();
 }
 
 function appendMessageBubble(sender, text, isCode = false, anchorBubble = null) {
@@ -3120,8 +3228,10 @@ function appendMessageBubble(sender, text, isCode = false, anchorBubble = null) 
     const welcome = document.getElementById('welcome-message-card');
     if (welcome) welcome.remove();
 
-    const isHtmlMarkup = /<\/?[a-z][\s\S]*>/i.test(text);
-    const cleanText = isCode
+    const isHtmlMarkup = sender !== 'user' && /<\/?[a-z][\s\S]*>/i.test(text);
+    const cleanText = sender === 'user'
+        ? `<span class="ai-message-body">${escapeHtml(String(text || ''))}</span>`
+        : isCode
         ? `<pre class="ai-code-block">${text}</pre>`
         : isHtmlMarkup
             ? text
@@ -3129,22 +3239,21 @@ function appendMessageBubble(sender, text, isCode = false, anchorBubble = null) 
 
     const bubble = document.createElement('div');
     bubble.className = sender === 'user' ? 'ai-message-bubble ai-message-bubble-user' : 'ai-message-bubble ai-message-bubble-assistant';
-    bubble.style.cssText = sender === 'user'
-        ? 'background: #ffffff; border: 1px solid rgba(0, 0, 0, 0.14);'
-        : 'background: #ffffff; border: 1px solid rgba(0, 0, 0, 0.14);';
     bubble.dataset.role = sender === 'user' ? 'user' : 'assistant';
     bubble.dataset.messageId = `msg-${Date.now()}-${messageToolbarSequence++}`;
-    bubble.dataset.messageText = stripMessageMarkup(text || '');
+    bubble.dataset.messageText = sender === 'user' ? String(text || '') : stripMessageMarkup(text || '');
 
-    const senderName = sender === 'user' ? 'You' : 'Msofi AI';
+    const senderName = sender === 'user'
+        ? '<strong class="ai-bubble-label">You</strong>'
+        : '<div class="ai-assistant-heading"><img class="ai-assistant-mark" src="../assets/Icon.png" alt=""><strong class="ai-bubble-label">Msofi AI</strong></div>';
     const attribution = sender === 'msofi'
-        ? '<div class="ai-message-attribution"><strong>Msofi AI</strong><span>Developed by Genius Malawi</span></div>'
+        ? '<div class="ai-message-attribution"><strong>Msofi AI</strong><span>Developed by Abraham Msofi</span></div>'
         : '';
     bubble.innerHTML = `
-        <strong class="ai-bubble-label">${senderName}</strong>
+        ${senderName}
         ${cleanText}
         ${attribution}
-        ${buildMessageToolbarHtml(text, sender)}
+        ${sender === 'system' ? '' : buildMessageToolbarHtml(text, sender)}
     `;
 
     if (anchorBubble && anchorBubble.parentNode === viewport) {
@@ -3265,10 +3374,10 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
 
         await incrementUsage(mode === 'image' ? 'image_gen_count' : 'chat_count');
 
-        if (typingBubble) {
-            streamAssistantResponseBubble(typingBubble, responseText, mode === 'coding');
-        } else {
+        if (!typingBubble) {
             appendMessageBubble('msofi', responseText, mode === 'coding');
+        } else {
+            renderAssistantResponseBubble(typingBubble, responseText, mode === 'coding');
         }
 
         if (currentUser?.id) {
@@ -3291,7 +3400,7 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
         }
     } catch (err) {
         if (typingBubble) {
-            streamAssistantResponseBubble(typingBubble, `Workspace Error: Msofi cloud engines could not be reached. Details: ${err.message}`);
+            renderAssistantResponseBubble(typingBubble, `Workspace Error: Msofi cloud engines could not be reached. Details: ${err.message}`);
         } else {
             appendMessageBubble('msofi', `Workspace Error: Msofi cloud engines could not be reached. Details: ${err.message}`);
         }
@@ -3310,22 +3419,46 @@ function setupMessagingSubmission() {
     viewport.dataset.msofiViewportBound = 'true';
 
     const autoResizeTextarea = () => {
-        const currentHeight = input.scrollHeight;
-        const nextHeight = Math.min(160, Math.max(44, currentHeight));
         input.style.height = 'auto';
+        const currentHeight = input.scrollHeight;
+        const nextHeight = Math.min(176, Math.max(44, currentHeight));
         input.style.height = `${nextHeight}px`;
+        input.style.overflowY = currentHeight > 176 ? 'auto' : 'hidden';
+    };
+
+    const syncComposerState = () => {
+        const sendButton = form.querySelector('[data-action="send"]');
+        if (sendButton) {
+            const isSubmitting = form.dataset.msofiSubmitting === 'true';
+            const hasContent = Boolean(String(input.value || '').trim() || attachedFileInstance);
+            sendButton.disabled = isSubmitting || !hasContent;
+            sendButton.setAttribute('aria-busy', String(isSubmitting));
+        }
     };
 
     input.addEventListener('input', () => {
         autoResizeTextarea();
-        const sendButton = form.querySelector('[data-action="send"]');
-        if (sendButton) {
-            sendButton.disabled = !String(input.value || '').trim().length && !attachedFileInstance;
+        syncComposerState();
+    });
+
+    input.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+        event.preventDefault();
+        if (!form.dataset.msofiSubmitting && (String(input.value || '').trim() || attachedFileInstance)) {
+            form.requestSubmit();
         }
     });
 
     viewport.addEventListener('click', async (event) => {
         const target = event.target instanceof Element ? event.target : null;
+        const starterPrompt = target?.closest('[data-starter-prompt]');
+        if (starterPrompt) {
+            input.value = starterPrompt.dataset.starterPrompt || '';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.focus();
+            return;
+        }
+
         const documentButton = target?.closest('[data-library-document-action]');
         if (documentButton) {
             event.preventDefault();
@@ -3356,13 +3489,39 @@ function setupMessagingSubmission() {
 
         if (action === 'thumbs-up' || action === 'thumbs-down') {
             const feedbackValue = action === 'thumbs-up' ? 'positive' : 'negative';
-            const feedbackStore = JSON.parse(localStorage.getItem('msofi-ai-feedback') || '{}');
-            feedbackStore[bubble?.dataset.messageId || `message-${Date.now()}`] = feedbackValue;
-            localStorage.setItem('msofi-ai-feedback', JSON.stringify(feedbackStore));
-            bubble?.querySelectorAll('[data-message-action="thumbs-up"], [data-message-action="thumbs-down"]').forEach((button) => {
-                button.classList.toggle('is-selected', button.dataset.messageAction === action);
+            try {
+                const feedbackStore = JSON.parse(localStorage.getItem('msofi-ai-feedback') || '{}');
+                feedbackStore[bubble?.dataset.messageId || `message-${Date.now()}`] = feedbackValue;
+                localStorage.setItem('msofi-ai-feedback', JSON.stringify(feedbackStore));
+                bubble?.querySelectorAll('[data-message-action="thumbs-up"], [data-message-action="thumbs-down"]').forEach((button) => {
+                    const selected = button.dataset.messageAction === action;
+                    button.classList.toggle('is-selected', selected);
+                    button.setAttribute('aria-pressed', String(selected));
+                });
+                showFeedback({ title: 'Feedback saved on this device', body: 'It is not sent to the Msofi AI service.', tone: 'success' });
+            } catch (error) {
+                console.error('Unable to save response feedback locally:', error);
+                showFeedback({ title: 'Feedback could not be saved', body: error?.message || 'Local storage is unavailable.', tone: 'error' });
+            }
+            return;
+        }
+
+        if (action === 'edit') {
+            const input = document.getElementById('chat-text-input');
+            if (!input) return;
+            if (input.value.trim()) {
+                showFeedback({ title: 'Composer is not empty', body: 'Send or clear the current draft before editing this prompt.', tone: 'warning' });
+                return;
+            }
+            input.value = messageText;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+            showFeedback({
+                title: 'Prompt loaded into the composer',
+                body: 'Sending it will add a new turn; the existing history will remain unchanged.',
+                tone: 'info'
             });
-            showFeedback({ title: feedbackValue === 'positive' ? 'Feedback recorded.' : 'Feedback recorded.', body: '', tone: 'success' });
             return;
         }
 
@@ -3387,24 +3546,14 @@ function setupMessagingSubmission() {
         }
 
         if (action === 'regenerate') {
-            const promptBubble = bubble?.dataset.role === 'assistant'
-                ? bubble.previousElementSibling
-                : bubble;
+            let promptBubble = bubble?.dataset.role === 'assistant' ? bubble.previousElementSibling : bubble;
+            while (promptBubble && promptBubble.dataset.role !== 'user') {
+                promptBubble = promptBubble.previousElementSibling;
+            }
             const promptText = promptBubble?.dataset.messageText || messageText || '';
             if (!promptText) return;
 
-            const oldAssistantBubble = bubble?.dataset.role === 'assistant'
-                ? bubble
-                : bubble?.nextElementSibling;
-
-            if (oldAssistantBubble && oldAssistantBubble.classList.contains('ai-message-bubble')) {
-                oldAssistantBubble.remove();
-            }
-
-            await performMsofiSubmission(promptText, document.getElementById('ai-mode-select').value, {
-                suppressUserBubble: true,
-                afterBubble: promptBubble || null
-            });
+            await performMsofiSubmission(promptText, document.getElementById('ai-mode-select').value);
         }
     });
 
@@ -3427,6 +3576,7 @@ function setupMessagingSubmission() {
         const typedMessage = messageText;
         input.value = '';
         input.style.height = '';
+        input.style.overflowY = 'hidden';
         if (typeof input.dispatchEvent === 'function') {
             input.dispatchEvent(new Event('input', { bubbles: true }));
         }
@@ -3436,9 +3586,7 @@ function setupMessagingSubmission() {
             await performMsofiSubmission(typedMessage, mode, { attachedFileInstance });
         } finally {
             form.dataset.msofiSubmitting = 'false';
-            if (submitButton) {
-                submitButton.disabled = false;
-            }
+            syncComposerState();
         }
     });
 }

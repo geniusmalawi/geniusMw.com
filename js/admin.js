@@ -3716,7 +3716,7 @@ async function loadMediaContentManager() {
 
         mediaContentManagerState.items = (data || []).filter(Boolean).map(item => ({
             ...item,
-            author: item.author || item.source_name || 'Genius Malawi Team',
+            author: item.author || item.source_name || 'Msofi AI',
             summary: item.summary || item.content || ''
         }));
         updateMediaManagerSummary();
@@ -3858,7 +3858,7 @@ async function saveMediaContentItem() {
             title,
             content,
             category,
-            source_name: author || 'Genius Malawi Team',
+            source_name: author || 'Msofi AI',
             image_url: thumbnailUrl || null,
             is_featured: featured,
             is_breaking: breaking,

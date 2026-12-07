@@ -13,7 +13,7 @@ export const ENV = {
     SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdheWN3bGJlYmVtemZkYnVkcWN6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQyNzY0OTcsImV4cCI6MjA5OTg1MjQ5N30.IP6uD2p6CMMINldUqo6FKyGsVUCVKQ_YGibRU0tuBs8",
 
     // Platform Identity Configurations
-    PLATFORM_NAME: "Genius Malawi",
+    PLATFORM_NAME: "Msofi AI",
     PLATFORM_SLOGAN: "Connecting Malawi. Empowering Every Dream.",
     VERSION: "2026.1.11",
 

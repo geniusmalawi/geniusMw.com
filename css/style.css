@@ -4787,3 +4787,1741 @@ body.msofi-brand-page {
     max-height: min(90vh, 880px);
     overflow-y: auto;
 }
+
+/* Msofi AI chat workspace */
+.msofi-ai-page {
+    --chat-main: #f7f8fb;
+    --chat-sidebar: #f1f3f6;
+    --chat-surface: #ffffff;
+    --chat-surface-muted: #f5f7fa;
+    --chat-text: #202a38;
+    --chat-muted: #667487;
+    --chat-border: #e1e6ed;
+    --chat-hover: #e8edf4;
+    --chat-accent: #2868c8;
+    --chat-accent-soft: #e9f1fc;
+    --chat-user: #eaf2ff;
+    --chat-code: #f0f3f7;
+    --chat-shadow: 0 10px 28px rgba(31, 48, 73, 0.1);
+    --chat-header-height: 64px;
+}
+
+@media (prefers-color-scheme: dark) {
+    html:not([data-msofi-theme="light"]) {
+        color-scheme: dark;
+    }
+
+    html:not([data-msofi-theme="light"]) .msofi-ai-page {
+        --chat-main: #171a20;
+        --chat-sidebar: #1d2128;
+        --chat-surface: #222730;
+        --chat-surface-muted: #292f39;
+        --chat-text: #e9edf4;
+        --chat-muted: #a4afbd;
+        --chat-border: #363e4a;
+        --chat-hover: #303743;
+        --chat-accent: #8bbaff;
+        --chat-accent-soft: #293a52;
+        --chat-user: #27394f;
+        --chat-code: #101318;
+        --chat-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
+    }
+}
+
+html[data-msofi-theme="light"] {
+    color-scheme: light;
+}
+
+html[data-msofi-theme="dark"] {
+    color-scheme: dark;
+}
+
+html[data-msofi-theme="dark"] .msofi-ai-page {
+    --chat-main: #171a20;
+    --chat-sidebar: #1d2128;
+    --chat-surface: #222730;
+    --chat-surface-muted: #292f39;
+    --chat-text: #e9edf4;
+    --chat-muted: #a4afbd;
+    --chat-border: #363e4a;
+    --chat-hover: #303743;
+    --chat-accent: #8bbaff;
+    --chat-accent-soft: #293a52;
+    --chat-user: #27394f;
+    --chat-code: #101318;
+    --chat-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
+}
+
+body.msofi-ai-page {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+    padding: 0 !important;
+    background: var(--chat-main) !important;
+    color: var(--chat-text) !important;
+    font-family: var(--font-msofi);
+}
+
+.msofi-ai-page .msofi-topbar {
+    z-index: 20 !important;
+    flex: 0 0 auto;
+    min-height: var(--chat-header-height);
+    padding: 8px 20px;
+    border: 0;
+    border-bottom: 1px solid var(--chat-border);
+    background: var(--chat-surface) !important;
+    box-shadow: none !important;
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .msofi-topbar-inner {
+    min-height: 46px;
+    flex-wrap: nowrap;
+}
+
+.msofi-ai-page .msofi-topbar-left,
+.msofi-ai-page .msofi-topbar-right {
+    flex-wrap: nowrap;
+    gap: 8px;
+}
+
+.msofi-ai-page .msofi-topbar-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--chat-text) !important;
+    font-size: 15px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.msofi-ai-page .msofi-topbar-brand img {
+    width: 30px;
+    height: 30px;
+    object-fit: contain;
+}
+
+.msofi-ai-page .msofi-topbar-divider {
+    height: 22px;
+    border-left: 1px solid var(--chat-border);
+}
+
+.msofi-ai-page .msofi-topbar-title-label {
+    max-width: min(34vw, 360px);
+    overflow: hidden;
+    color: var(--chat-muted) !important;
+    font-size: 13px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.msofi-ai-page .msofi-sidebar-toggle-btn,
+.msofi-ai-page .msofi-topbar-menu-btn,
+.msofi-ai-page .msofi-topbar-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0 11px;
+    border: 1px solid transparent !important;
+    border-radius: 11px;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--chat-text) !important;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.msofi-ai-page .msofi-sidebar-toggle-btn {
+    display: inline-flex;
+    width: 40px;
+    height: 40px;
+    font-size: initial;
+}
+
+.msofi-ai-page .msofi-sidebar-toggle-btn svg,
+.msofi-ai-page .msofi-topbar-menu-btn svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+}
+
+.msofi-ai-page .msofi-topbar-menu-btn svg circle {
+    fill: currentColor;
+    stroke: none;
+}
+
+.msofi-ai-page .msofi-topbar-button svg {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.msofi-ai-page #msofi-topbar-upgrade-btn svg {
+    fill: currentColor;
+    stroke: none;
+}
+
+.msofi-ai-page .msofi-theme-icon-dark {
+    display: none;
+}
+
+html[data-msofi-theme="dark"] .msofi-ai-page .msofi-theme-icon-light {
+    display: none;
+}
+
+html[data-msofi-theme="dark"] .msofi-ai-page .msofi-theme-icon-dark {
+    display: block;
+}
+
+@media (prefers-color-scheme: dark) {
+    html:not([data-msofi-theme="light"]) .msofi-ai-page .msofi-theme-icon-light {
+        display: none;
+    }
+
+    html:not([data-msofi-theme="light"]) .msofi-ai-page .msofi-theme-icon-dark {
+        display: block;
+    }
+}
+
+.msofi-ai-page .msofi-topbar-button:hover,
+.msofi-ai-page .msofi-topbar-menu-btn:hover,
+.msofi-ai-page .msofi-sidebar-toggle-btn:hover,
+.msofi-ai-page .msofi-topbar-button:focus-visible,
+.msofi-ai-page .msofi-topbar-menu-btn:focus-visible,
+.msofi-ai-page .msofi-sidebar-toggle-btn:focus-visible {
+    border-color: var(--chat-border) !important;
+    background: var(--chat-hover) !important;
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page #msofi-topbar-upgrade-btn {
+    background: var(--chat-accent-soft) !important;
+    color: var(--chat-accent) !important;
+}
+
+.msofi-ai-page .msofi-topbar-menu-wrap,
+.msofi-ai-page .msofi-tools-menu-wrap {
+    position: relative;
+}
+
+.msofi-ai-page .msofi-topbar-menu,
+.msofi-ai-page .msofi-composer-menu {
+    position: absolute;
+    z-index: 1300;
+    display: grid;
+    gap: 3px;
+    min-width: 220px;
+    max-height: min(70vh, 480px);
+    overflow: auto;
+    padding: 8px;
+    border: 1px solid var(--chat-border) !important;
+    border-radius: 14px;
+    background: var(--chat-surface) !important;
+    box-shadow: var(--chat-shadow);
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .msofi-topbar-menu {
+    right: 0;
+    top: calc(100% + 8px);
+}
+
+.msofi-ai-page .msofi-composer-menu {
+    right: 0;
+    bottom: calc(100% + 10px);
+    min-width: min(280px, calc(100vw - 32px));
+}
+
+.msofi-ai-page .msofi-attachment-menu {
+    position: fixed;
+    right: auto;
+    bottom: auto;
+    left: 16px;
+    min-width: min(300px, calc(100vw - 32px));
+}
+
+.msofi-ai-page .msofi-composer-menu-heading {
+    margin: 3px 8px 6px;
+    color: var(--chat-muted) !important;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.msofi-ai-page .msofi-topbar-menu-action,
+.msofi-ai-page .msofi-composer-menu [role="menuitemradio"],
+.msofi-ai-page .msofi-attachment-menu-item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 10px;
+    border: 0 !important;
+    border-radius: 9px;
+    background: transparent !important;
+    color: var(--chat-text) !important;
+    cursor: pointer;
+    font-size: 13px;
+    text-align: left;
+}
+
+.msofi-ai-page .msofi-topbar-menu-action:hover,
+.msofi-ai-page .msofi-composer-menu [role="menuitemradio"]:hover,
+.msofi-ai-page .msofi-composer-menu [role="menuitemradio"][aria-checked="true"],
+.msofi-ai-page .msofi-attachment-menu-item:hover {
+    background: var(--chat-hover) !important;
+}
+
+.msofi-ai-page .msofi-attachment-menu-item {
+    gap: 10px;
+}
+
+.msofi-ai-page .msofi-attachment-menu-icon svg {
+    width: 19px;
+    height: 19px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.msofi-ai-page .msofi-attachment-menu-copy {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.msofi-ai-page .msofi-attachment-menu-title {
+    color: var(--chat-text) !important;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.msofi-ai-page .msofi-attachment-menu-description {
+    color: var(--chat-muted) !important;
+    font-size: 11px;
+}
+
+.msofi-ai-page .msofi-workspace-shell {
+    position: relative;
+    flex: 1 1 auto !important;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--chat-main);
+}
+
+.msofi-ai-page .msofi-sidebar-panel {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex: 0 0 272px;
+    flex-direction: column;
+    width: 272px !important;
+    min-width: 0 !important;
+    max-width: 360px;
+    height: 100%;
+    overflow: hidden;
+    padding: 14px 12px 12px !important;
+    border: 0 !important;
+    border-right: 1px solid var(--chat-border) !important;
+    border-radius: 0 !important;
+    background: var(--chat-sidebar) !important;
+    box-shadow: none !important;
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .msofi-sidebar-panel.collapsed {
+    flex-basis: 76px;
+    width: 76px !important;
+    padding-right: 8px !important;
+    padding-left: 8px !important;
+}
+
+.msofi-ai-page .msofi-sidebar-header {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 48px;
+    padding: 0 2px 10px;
+    border: 0;
+}
+
+.msofi-ai-page .msofi-sidebar-brand {
+    min-width: 0;
+}
+
+.msofi-ai-page .msofi-sidebar-brand-logo {
+    width: 118px;
+    height: 46px;
+    object-fit: contain;
+    object-position: left center;
+}
+
+.msofi-ai-page .msofi-sidebar-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.msofi-ai-page .msofi-sidebar-search,
+.msofi-ai-page .msofi-sidebar-collapse-btn,
+.msofi-ai-page .conversation-search-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 1px solid transparent !important;
+    border-radius: 9px;
+    background: transparent !important;
+    color: var(--chat-muted) !important;
+    cursor: pointer;
+}
+
+.msofi-ai-page .msofi-sidebar-search svg,
+.msofi-ai-page .msofi-sidebar-collapse-btn svg,
+.msofi-ai-page .conversation-search-close-btn svg,
+.msofi-ai-page .conversation-search-input-icon svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.msofi-ai-page .msofi-sidebar-search:hover,
+.msofi-ai-page .msofi-sidebar-collapse-btn:hover,
+.msofi-ai-page .conversation-search-close-btn:hover {
+    background: var(--chat-hover) !important;
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .msofi-sidebar-nav {
+    display: grid;
+    flex: 0 0 auto;
+    gap: 13px;
+    max-height: 48%;
+    overflow-y: auto;
+    margin: 0;
+    padding: 4px 0 10px;
+}
+
+.msofi-ai-page .msofi-sidebar-group {
+    display: grid;
+    gap: 2px;
+}
+
+.msofi-ai-page .msofi-sidebar-group-label {
+    margin: 7px 10px 4px;
+    color: var(--chat-muted) !important;
+    font-family: var(--font-msofi);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    line-height: 1.3;
+    text-transform: uppercase;
+}
+
+.msofi-ai-page .msofi-sidebar-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 10px;
+    border: 1px solid transparent !important;
+    border-radius: 9px;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--chat-text) !important;
+    cursor: pointer;
+    font-family: var(--font-msofi);
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    transition: background-color 130ms ease, color 130ms ease;
+}
+
+.msofi-ai-page .msofi-sidebar-link:hover,
+.msofi-ai-page .msofi-sidebar-link:focus-visible {
+    background: var(--chat-hover) !important;
+}
+
+.msofi-ai-page .msofi-sidebar-link-icon {
+    display: inline-flex;
+    flex: 0 0 20px;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    color: var(--chat-muted) !important;
+}
+
+.msofi-ai-page .msofi-sidebar-link-icon svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.msofi-ai-page .msofi-sidebar-link-label {
+    overflow: hidden;
+    color: inherit !important;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-brand,
+.msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-link-label,
+.msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-group-label,
+.msofi-ai-page .msofi-sidebar-panel.collapsed .conversation-history-section,
+.msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-profile-meta,
+.msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-search {
+    display: none !important;
+}
+
+.msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-header,
+.msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-header-actions,
+.msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-group,
+.msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-profile-footer,
+.msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-profile-trigger {
+    justify-content: center;
+}
+
+.msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-link {
+    justify-content: center;
+    padding: 8px;
+}
+
+.msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-collapse-btn svg {
+    transform: rotate(180deg);
+}
+
+.msofi-ai-page .conversation-history-section {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 80px;
+    overflow: hidden;
+    margin: 2px 0 0;
+    padding: 8px 0;
+    border: 0;
+    border-top: 1px solid var(--chat-border);
+    background: transparent;
+}
+
+.msofi-ai-page .conversation-history-header {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px 5px;
+}
+
+.msofi-ai-page .conversation-history-header .msofi-sidebar-group-label {
+    margin: 5px 8px;
+}
+
+.msofi-ai-page .conversation-history-count {
+    min-width: 24px;
+    padding: 2px 7px;
+    border: 0 !important;
+    border-radius: 999px;
+    background: var(--chat-hover) !important;
+    color: var(--chat-muted) !important;
+    font-size: 10px;
+    text-align: center;
+}
+
+.msofi-ai-page .conversation-history-list {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 0 2px;
+}
+
+.msofi-ai-page .conversation-history-title-only {
+    display: block;
+    width: 100%;
+    min-height: 38px;
+    overflow: hidden;
+    padding: 8px 10px;
+    border: 1px solid transparent !important;
+    border-radius: 8px;
+    background: transparent !important;
+    color: var(--chat-text) !important;
+    cursor: pointer;
+    font-family: var(--font-msofi);
+    font-size: 12px;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.msofi-ai-page .conversation-history-title-only:hover,
+.msofi-ai-page .conversation-history-title-only.active,
+.msofi-ai-page .conversation-history-title-only[aria-current="true"] {
+    border-color: transparent !important;
+    background: var(--chat-hover) !important;
+    box-shadow: none !important;
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .conversation-history-empty {
+    padding: 8px 10px;
+    color: var(--chat-muted) !important;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.msofi-ai-page .msofi-sidebar-profile-footer {
+    flex: 0 0 auto;
+    margin-top: 4px;
+    padding: 10px 2px 0;
+    border: 0;
+    border-top: 1px solid var(--chat-border);
+}
+
+.msofi-ai-page .msofi-sidebar-profile-trigger {
+    min-height: 44px;
+    padding: 5px 7px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent !important;
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .msofi-sidebar-profile-trigger:hover,
+.msofi-ai-page .msofi-sidebar-profile-trigger:focus-visible {
+    background: var(--chat-hover) !important;
+}
+
+.msofi-ai-page .msofi-sidebar-profile-avatar {
+    width: 32px;
+    height: 32px;
+    border: 0 !important;
+    background: var(--chat-accent-soft) !important;
+    color: var(--chat-accent) !important;
+    font-weight: 700;
+}
+
+.msofi-ai-page .msofi-sidebar-profile-meta strong {
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .msofi-sidebar-profile-meta small {
+    color: var(--chat-muted) !important;
+}
+
+.msofi-ai-page .msofi-chat-main {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--chat-main) !important;
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page #ai-disclaimer-banner {
+    flex: 0 0 auto;
+    padding: 10px 20px;
+    border: 0;
+    border-bottom: 1px solid var(--chat-border);
+    background: var(--chat-surface-muted) !important;
+    color: var(--chat-text) !important;
+    font-size: 12px;
+}
+
+.msofi-ai-page #ai-disclaimer-banner strong,
+.msofi-ai-page #ai-disclaimer-banner span {
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page #messages-viewport {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: center;
+    gap: 22px;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 24px clamp(16px, 4vw, 40px) 30px;
+    background: var(--chat-main) !important;
+    color: var(--chat-text) !important;
+    scrollbar-color: var(--chat-border) transparent;
+    scroll-padding-bottom: 24px;
+}
+
+.msofi-ai-page .msofi-welcome-card {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: min(100%, 780px);
+    margin: auto;
+    padding: 18px 0 28px;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    text-align: center;
+    animation: fadeIn 0.35s ease;
+}
+
+.msofi-ai-page .msofi-welcome-art {
+    width: min(190px, 42vw) !important;
+    height: auto !important;
+    max-height: 172px;
+    margin: 0 auto 12px;
+    object-fit: contain;
+    filter: drop-shadow(0 8px 18px rgba(40, 104, 200, 0.12));
+}
+
+.msofi-ai-page .msofi-welcome-eyebrow {
+    margin: 0 0 6px;
+    color: var(--chat-accent) !important;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+}
+
+.msofi-ai-page .msofi-welcome-card h1 {
+    margin: 0 0 8px;
+    color: var(--chat-text) !important;
+    font-family: var(--font-msofi);
+    font-size: clamp(24px, 3.2vw, 34px);
+    font-weight: 650;
+    letter-spacing: -0.035em;
+    line-height: 1.2;
+}
+
+.msofi-ai-page .msofi-welcome-description {
+    max-width: 520px;
+    margin: 0 auto;
+    color: var(--chat-muted) !important;
+    font-size: 14px;
+    line-height: 1.65;
+}
+
+.msofi-ai-page .msofi-starter-prompts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    width: min(100%, 660px);
+    margin-top: 24px;
+    text-align: left;
+}
+
+.msofi-ai-page .msofi-starter-prompt {
+    display: grid;
+    gap: 4px;
+    min-height: 68px;
+    padding: 12px 14px;
+    border: 1px solid var(--chat-border);
+    border-radius: 13px;
+    background: var(--chat-surface) !important;
+    color: var(--chat-muted) !important;
+    cursor: pointer;
+    font-family: var(--font-msofi);
+    font-size: 11px;
+    line-height: 1.4;
+    text-align: left;
+    transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+.msofi-ai-page .msofi-starter-prompt:hover {
+    transform: translateY(-1px);
+    border-color: var(--chat-accent) !important;
+    background: var(--chat-accent-soft) !important;
+}
+
+.msofi-ai-page .msofi-starter-prompt-title {
+    color: var(--chat-text) !important;
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.msofi-ai-page .ai-message-bubble {
+    width: min(100%, 850px);
+    max-width: min(100%, 850px);
+    min-width: 0;
+    padding: 3px 0;
+    border: 1px solid transparent !important;
+    border-radius: 0;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--chat-text) !important;
+    transform: none !important;
+    animation: fadeIn 0.18s ease;
+}
+
+.msofi-ai-page .ai-message-bubble:hover {
+    box-shadow: none !important;
+    transform: none !important;
+}
+
+.msofi-ai-page .ai-message-bubble-user {
+    width: fit-content;
+    max-width: min(82%, 680px);
+    align-self: flex-end;
+    margin-left: auto;
+    padding: 11px 16px;
+    border-color: transparent !important;
+    border-radius: 19px;
+    background: var(--chat-user) !important;
+}
+
+.msofi-ai-page .ai-message-bubble-assistant {
+    align-self: flex-start;
+    margin-right: auto;
+}
+
+.msofi-ai-page .ai-assistant-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 25px;
+}
+
+.msofi-ai-page .ai-assistant-mark {
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
+}
+
+.msofi-ai-page .ai-bubble-label {
+    color: var(--chat-text) !important;
+    font-family: var(--font-msofi);
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.msofi-ai-page .ai-message-bubble-user .ai-bubble-label {
+    display: none;
+}
+
+.msofi-ai-page .ai-message-body,
+.msofi-ai-page .ai-response-stream,
+.msofi-ai-page .ai-markdown-paragraph,
+.msofi-ai-page .ai-markdown-list li,
+.msofi-ai-page .ai-markdown-heading,
+.msofi-ai-page .ai-markdown-table,
+.msofi-ai-page .msofi-library-results,
+.msofi-ai-page .msofi-library-selection-card {
+    color: var(--chat-text) !important;
+    font-family: var(--font-msofi);
+    font-size: 14px;
+    line-height: 1.75;
+}
+
+.msofi-ai-page .ai-message-body,
+.msofi-ai-page .ai-response-stream {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    word-break: normal;
+}
+
+.msofi-ai-page .ai-markdown-paragraph {
+    margin: 0 0 12px;
+}
+
+.msofi-ai-page .ai-markdown-heading {
+    margin: 18px 0 8px;
+    font-weight: 700;
+    line-height: 1.35;
+}
+
+.msofi-ai-page .ai-markdown-list {
+    margin: 6px 0 14px;
+    padding-left: 24px;
+}
+
+.msofi-ai-page .ai-markdown-list li {
+    padding-left: 3px;
+}
+
+.msofi-ai-page .ai-code-block {
+    max-width: 100%;
+    overflow: auto;
+    padding: 14px 16px;
+    border: 1px solid var(--chat-border);
+    border-radius: 12px;
+    background: var(--chat-code) !important;
+    color: var(--chat-text) !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.65;
+    tab-size: 2;
+    white-space: pre;
+}
+
+.msofi-ai-page .ai-inline-code {
+    padding: 2px 5px;
+    border-radius: 5px;
+    background: var(--chat-code) !important;
+    color: var(--chat-text) !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.9em;
+}
+
+.msofi-ai-page .ai-message-body a,
+.msofi-ai-page .ai-response-stream a {
+    color: var(--chat-accent) !important;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.msofi-ai-page .ai-markdown-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.msofi-ai-page .ai-markdown-table {
+    border-collapse: collapse;
+}
+
+.msofi-ai-page .ai-markdown-table th,
+.msofi-ai-page .ai-markdown-table td {
+    padding: 7px 10px;
+    border: 1px solid var(--chat-border);
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .ai-markdown-table th {
+    background: var(--chat-surface-muted);
+    font-weight: 700;
+}
+
+.msofi-ai-page .ai-message-toolbar {
+    gap: 3px;
+    margin-top: 5px;
+    opacity: 0.82;
+}
+
+.msofi-ai-page .ai-message-action {
+    width: 34px;
+    height: 34px;
+    border: 1px solid transparent !important;
+    border-radius: 8px;
+    background: transparent !important;
+    color: var(--chat-muted) !important;
+}
+
+.msofi-ai-page .ai-message-action:hover,
+.msofi-ai-page .ai-message-action.is-selected,
+.msofi-ai-page .ai-message-action:focus-visible {
+    border-color: var(--chat-border) !important;
+    background: var(--chat-hover) !important;
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .ai-message-action svg {
+    width: 16px;
+    height: 16px;
+}
+
+.msofi-ai-page .ai-message-attribution {
+    color: var(--chat-muted) !important;
+    font-size: 10px;
+    opacity: 0.8;
+}
+
+.msofi-ai-page .ai-message-attribution strong,
+.msofi-ai-page .ai-message-attribution span {
+    color: var(--chat-muted) !important;
+}
+
+.msofi-ai-page .msofi-composer-panel {
+    position: sticky !important;
+    z-index: 12;
+    flex: 0 0 auto;
+    width: 100%;
+    padding: 12px 20px max(12px, env(safe-area-inset-bottom));
+    border: 0;
+    border-top: 1px solid var(--chat-border);
+    border-radius: 0 !important;
+    background: var(--chat-main) !important;
+    box-shadow: none !important;
+    backdrop-filter: none;
+}
+
+.msofi-ai-page .msofi-chat-composer-form {
+    width: min(100%, 900px);
+    margin: 0 auto;
+}
+
+.msofi-ai-page .msofi-chat-composer-shell {
+    display: flex;
+    align-items: flex-end;
+    gap: 7px;
+    width: 100%;
+    padding: 7px;
+    border: 1px solid var(--chat-border) !important;
+    border-radius: 22px;
+    background: var(--chat-surface) !important;
+    box-shadow: 0 2px 10px rgba(30, 48, 72, 0.04) !important;
+}
+
+.msofi-ai-page .msofi-chat-composer-shell:focus-within {
+    border-color: color-mix(in srgb, var(--chat-accent) 55%, var(--chat-border)) !important;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--chat-accent) 14%, transparent) !important;
+}
+
+.msofi-ai-page .msofi-chat-textarea {
+    min-width: 0;
+    min-height: 42px;
+    max-height: 176px;
+    padding: 9px 5px;
+    border: 0;
+    outline: 0;
+    background: transparent !important;
+    color: var(--chat-text) !important;
+    caret-color: var(--chat-accent);
+    font-family: var(--font-msofi);
+    font-size: 14px;
+    line-height: 1.55;
+    overflow-x: hidden;
+    overflow-y: hidden;
+    resize: none;
+}
+
+.msofi-ai-page .msofi-chat-textarea::placeholder {
+    color: var(--chat-muted) !important;
+}
+
+.msofi-ai-page .msofi-composer-actions {
+    gap: 3px;
+}
+
+.msofi-ai-page .msofi-composer-icon-button,
+.msofi-ai-page .msofi-composer-send-btn {
+    display: inline-flex;
+    flex: 0 0 40px;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+    border: 1px solid transparent !important;
+    border-radius: 12px;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--chat-muted) !important;
+    cursor: pointer;
+}
+
+.msofi-ai-page .msofi-composer-icon-button:hover,
+.msofi-ai-page .msofi-composer-icon-button:focus-visible {
+    transform: none;
+    border-color: var(--chat-border) !important;
+    background: var(--chat-hover) !important;
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .msofi-composer-icon-button svg {
+    width: 19px;
+    height: 19px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.msofi-ai-page .msofi-composer-send-btn,
+.msofi-ai-page .msofi-composer-send-btn:disabled {
+    flex-basis: 40px;
+    border: 0 !important;
+    border-radius: 12px;
+    background: var(--chat-accent) !important;
+    color: #ffffff !important;
+    opacity: 1;
+}
+
+.msofi-ai-page .msofi-composer-send-btn:disabled {
+    background: var(--chat-hover) !important;
+    color: var(--chat-muted) !important;
+    cursor: not-allowed;
+}
+
+.msofi-ai-page .msofi-composer-send-btn svg {
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+    stroke: none;
+}
+
+.msofi-ai-page #voice-input-btn.is-listening {
+    border-color: #d34b60 !important;
+    background: color-mix(in srgb, #d34b60 12%, var(--chat-surface)) !important;
+    color: #c5374d !important;
+    animation: none;
+}
+
+.msofi-ai-page .msofi-attachment-preview {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: min(100%, 900px);
+    margin: 0 auto 8px;
+    padding: 8px 12px;
+    border: 1px solid var(--chat-border);
+    border-radius: 10px;
+    background: var(--chat-surface);
+    color: var(--chat-text);
+    font-size: 12px;
+}
+
+.msofi-ai-page .msofi-attachment-preview[hidden] {
+    display: none !important;
+}
+
+.msofi-ai-page #cancel-attachment-btn {
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--chat-muted);
+    cursor: pointer;
+}
+
+.msofi-ai-page #cancel-attachment-btn:hover {
+    background: var(--chat-hover);
+    color: var(--chat-text);
+}
+
+.msofi-ai-page .msofi-disclaimer-banner {
+    display: block;
+}
+
+.msofi-ai-page .msofi-disclaimer-banner[hidden] {
+    display: none !important;
+}
+
+.msofi-ai-page .conversation-search-panel {
+    padding: 8px;
+    border: 1px solid var(--chat-border);
+    border-radius: 12px;
+    background: var(--chat-surface);
+    box-shadow: none;
+}
+
+.msofi-ai-page .conversation-search-panel-title,
+.msofi-ai-page .conversation-search-input-icon,
+.msofi-ai-page .conversation-search-result-title {
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .conversation-search-input-row,
+.msofi-ai-page .conversation-search-result {
+    border-color: var(--chat-border);
+    border-radius: 9px;
+    background: var(--chat-surface) !important;
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .conversation-search-input {
+    min-width: 0;
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .conversation-search-result:hover,
+.msofi-ai-page .conversation-search-result.is-selected {
+    background: var(--chat-hover) !important;
+}
+
+.msofi-ai-page .conversation-search-result-meta,
+.msofi-ai-page .conversation-search-empty {
+    color: var(--chat-muted) !important;
+}
+
+.msofi-ai-page .msofi-modal-card,
+.msofi-ai-page .msofi-account-card,
+.msofi-ai-page .msofi-toast {
+    border-color: var(--chat-border) !important;
+    background: var(--chat-surface) !important;
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .msofi-modal-title,
+.msofi-ai-page .msofi-toast-title,
+.msofi-ai-page .msofi-toast-body,
+.msofi-ai-page .msofi-account-form label,
+.msofi-ai-page .msofi-account-form input,
+.msofi-ai-page .msofi-account-form textarea {
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .msofi-account-form input,
+.msofi-ai-page .msofi-account-form textarea,
+.msofi-ai-page .form-control {
+    border-color: var(--chat-border) !important;
+    background: var(--chat-surface-muted) !important;
+    color: var(--chat-text) !important;
+}
+
+.msofi-ai-page .msofi-account-form input::placeholder,
+.msofi-ai-page .msofi-account-form textarea::placeholder {
+    color: var(--chat-muted) !important;
+}
+
+.msofi-ai-page .msofi-toast-body {
+    color: var(--chat-muted) !important;
+}
+
+.msofi-ai-page .msofi-sidebar-backdrop {
+    z-index: 1095;
+    background: rgba(15, 22, 34, 0.48);
+    backdrop-filter: blur(2px);
+}
+
+.msofi-ai-page :focus-visible {
+    outline: 2px solid var(--chat-accent) !important;
+    outline-offset: 2px;
+}
+
+.msofi-ai-page .msofi-chat-textarea:focus-visible {
+    outline: none !important;
+}
+
+@media (max-width: 1024px) {
+    .msofi-ai-page .msofi-sidebar-toggle-btn {
+        display: inline-flex;
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel {
+        position: absolute !important;
+        z-index: 1110;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: min(340px, 88vw) !important;
+        min-width: 0 !important;
+        max-width: 88vw;
+        height: 100%;
+        flex-basis: auto;
+        transform: translateX(-110%);
+        border-right: 1px solid var(--chat-border) !important;
+        box-shadow: var(--chat-shadow) !important;
+        transition: transform 180ms ease;
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel.mobile-open {
+        transform: translateX(0);
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel.collapsed {
+        width: min(340px, 88vw) !important;
+        padding: 14px 12px 12px !important;
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-brand {
+        display: flex !important;
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-link-label {
+        display: inline !important;
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-group-label {
+        display: block !important;
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel.collapsed .conversation-history-section,
+    .msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-profile-meta {
+        display: flex !important;
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-search {
+        display: inline-flex !important;
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-header {
+        justify-content: space-between;
+    }
+
+    .msofi-ai-page .msofi-sidebar-panel.collapsed .msofi-sidebar-link {
+        justify-content: flex-start;
+    }
+
+    .msofi-ai-page .msofi-composer-panel {
+        position: sticky !important;
+        padding-right: 14px;
+        padding-left: 14px;
+    }
+}
+
+@media (max-width: 640px) {
+    .msofi-ai-page {
+        --chat-header-height: 96px;
+    }
+
+    .msofi-ai-page .msofi-topbar {
+        padding: 7px 12px;
+    }
+
+    .msofi-ai-page .msofi-topbar-inner {
+        flex-wrap: wrap;
+        gap: 2px 8px;
+    }
+
+    .msofi-ai-page .msofi-topbar-left,
+    .msofi-ai-page .msofi-topbar-right {
+        width: 100%;
+        justify-content: space-between;
+    }
+
+    .msofi-ai-page .msofi-topbar-left {
+        justify-content: flex-start;
+    }
+
+    .msofi-ai-page .msofi-topbar-right {
+        justify-content: flex-end;
+    }
+
+    .msofi-ai-page .msofi-topbar-button,
+    .msofi-ai-page .msofi-topbar-menu-btn {
+        min-width: 40px;
+        min-height: 38px;
+        padding: 0 9px;
+    }
+
+    .msofi-ai-page .msofi-topbar-title-label {
+        max-width: min(40vw, 220px);
+    }
+
+    .msofi-ai-page #messages-viewport {
+        gap: 18px;
+        padding: 18px 14px 20px;
+    }
+
+    .msofi-ai-page .msofi-welcome-card {
+        padding: 12px 0 18px;
+    }
+
+    .msofi-ai-page .msofi-welcome-art {
+        width: min(150px, 40vw) !important;
+        max-height: 132px;
+    }
+
+    .msofi-ai-page .msofi-starter-prompts {
+        gap: 8px;
+        margin-top: 18px;
+    }
+
+    .msofi-ai-page .msofi-starter-prompt {
+        min-height: 62px;
+        padding: 9px 10px;
+    }
+
+    .msofi-ai-page .ai-message-bubble-user {
+        max-width: 88%;
+    }
+
+    .msofi-ai-page .msofi-composer-panel {
+        padding: 9px 10px max(10px, env(safe-area-inset-bottom));
+    }
+
+    .msofi-ai-page .msofi-chat-composer-shell {
+        gap: 3px;
+        padding: 5px;
+        border-radius: 18px;
+    }
+
+    .msofi-ai-page .msofi-composer-icon-button,
+    .msofi-ai-page .msofi-composer-send-btn {
+        flex-basis: 38px;
+        width: 38px;
+        min-width: 38px;
+        height: 40px;
+        min-height: 40px;
+        border-radius: 10px;
+    }
+
+    .msofi-ai-page .msofi-chat-textarea {
+        min-height: 40px;
+        padding: 8px 3px;
+        font-size: 14px;
+    }
+}
+
+@media (max-width: 380px) {
+    .msofi-ai-page .msofi-topbar-brand span {
+        font-size: 13px;
+    }
+
+    .msofi-ai-page .msofi-topbar-title-label {
+        max-width: 30vw;
+        font-size: 11px;
+    }
+
+    .msofi-ai-page #msofi-topbar-upgrade-btn span,
+    .msofi-ai-page #msofi-share-btn span {
+        display: none;
+    }
+
+    .msofi-ai-page .msofi-starter-prompts {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .msofi-ai-page *,
+    .msofi-ai-page *::before,
+    .msofi-ai-page *::after {
+        scroll-behavior: auto !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
+body.msofi-ai-page .msofi-topbar,
+body.msofi-ai-page .msofi-sidebar-panel,
+body.msofi-ai-page .msofi-sidebar-profile-footer,
+body.msofi-ai-page .msofi-composer-panel,
+body.msofi-ai-page .msofi-chat-main,
+body.msofi-ai-page #messages-viewport {
+    background: var(--chat-main) !important;
+    color: var(--chat-text) !important;
+}
+
+body.msofi-ai-page .msofi-topbar,
+body.msofi-ai-page .msofi-topbar *,
+body.msofi-ai-page .msofi-sidebar-panel,
+body.msofi-ai-page .msofi-sidebar-panel *,
+body.msofi-ai-page .msofi-chat-main,
+body.msofi-ai-page .msofi-chat-main *,
+body.msofi-ai-page .msofi-composer-panel,
+body.msofi-ai-page .msofi-composer-panel * {
+    text-shadow: none !important;
+}
+
+body.msofi-ai-page .msofi-topbar *,
+body.msofi-ai-page .msofi-sidebar-panel *,
+body.msofi-ai-page .msofi-chat-main *,
+body.msofi-ai-page .msofi-composer-panel * {
+    color: var(--chat-text) !important;
+}
+
+body.msofi-ai-page .msofi-topbar,
+body.msofi-ai-page .msofi-sidebar-panel {
+    border-color: var(--chat-border) !important;
+}
+
+body.msofi-ai-page .msofi-topbar,
+body.msofi-ai-page .msofi-sidebar-panel,
+body.msofi-ai-page .msofi-sidebar-profile-footer,
+body.msofi-ai-page .msofi-chat-main,
+body.msofi-ai-page #messages-viewport,
+body.msofi-ai-page .msofi-composer-panel,
+body.msofi-ai-page #welcome-message-card {
+    background: var(--chat-main) !important;
+}
+
+body.msofi-ai-page .msofi-sidebar-panel {
+    background: var(--chat-sidebar) !important;
+}
+
+body.msofi-ai-page .msofi-topbar,
+body.msofi-ai-page .msofi-composer-panel {
+    background: var(--chat-surface) !important;
+}
+
+body.msofi-ai-page .msofi-sidebar-link,
+body.msofi-ai-page .msofi-sidebar-profile-trigger,
+body.msofi-ai-page .msofi-sidebar-search,
+body.msofi-ai-page .msofi-sidebar-collapse-btn,
+body.msofi-ai-page .msofi-topbar-button,
+body.msofi-ai-page .msofi-topbar-menu-btn,
+body.msofi-ai-page .msofi-sidebar-panel .conversation-history-title-only,
+body.msofi-ai-page .msofi-composer-icon-button {
+    background: transparent !important;
+    color: var(--chat-text) !important;
+}
+
+body.msofi-ai-page .msofi-topbar-menu,
+body.msofi-ai-page .msofi-composer-menu,
+body.msofi-ai-page .msofi-topbar-menu-action,
+body.msofi-ai-page .msofi-attachment-menu-item,
+body.msofi-ai-page .msofi-composer-menu [role="menuitemradio"],
+body.msofi-ai-page .msofi-sidebar-panel .conversation-search-panel,
+body.msofi-ai-page .msofi-sidebar-panel .conversation-search-input-row,
+body.msofi-ai-page .msofi-sidebar-panel .conversation-search-result,
+body.msofi-ai-page .msofi-modal-card,
+body.msofi-ai-page .msofi-account-card,
+body.msofi-ai-page .msofi-toast {
+    border-color: var(--chat-border) !important;
+    background: var(--chat-surface) !important;
+    color: var(--chat-text) !important;
+}
+
+body.msofi-ai-page .msofi-chat-composer-shell,
+body.msofi-ai-page .msofi-attachment-preview,
+body.msofi-ai-page .msofi-account-form input,
+body.msofi-ai-page .msofi-account-form textarea,
+body.msofi-ai-page .msofi-chat-main .form-control {
+    border-color: var(--chat-border) !important;
+    background: var(--chat-surface) !important;
+    color: var(--chat-text) !important;
+}
+
+body.msofi-ai-page .msofi-chat-composer-shell:focus-within {
+    background: var(--chat-surface) !important;
+}
+
+body.msofi-ai-page .msofi-sidebar-link:hover,
+body.msofi-ai-page .msofi-sidebar-link:focus-visible,
+body.msofi-ai-page .msofi-sidebar-profile-trigger:hover,
+body.msofi-ai-page .msofi-sidebar-search:hover,
+body.msofi-ai-page .msofi-sidebar-collapse-btn:hover,
+body.msofi-ai-page .msofi-topbar-button:hover,
+body.msofi-ai-page .msofi-topbar-menu-btn:hover,
+body.msofi-ai-page .msofi-topbar-menu-action:hover,
+body.msofi-ai-page .msofi-composer-icon-button:hover,
+body.msofi-ai-page .msofi-composer-menu [role="menuitemradio"]:hover,
+body.msofi-ai-page .msofi-attachment-menu-item:hover,
+body.msofi-ai-page .conversation-history-title-only:hover,
+body.msofi-ai-page .conversation-history-title-only.active,
+body.msofi-ai-page .conversation-history-title-only[aria-current="true"],
+body.msofi-ai-page .conversation-search-result:hover,
+body.msofi-ai-page .conversation-search-result.is-selected {
+    background: var(--chat-hover) !important;
+    color: var(--chat-text) !important;
+}
+
+body.msofi-ai-page #msofi-topbar-upgrade-btn {
+    background: var(--chat-accent-soft) !important;
+    color: var(--chat-accent) !important;
+}
+
+body.msofi-ai-page #msofi-topbar-upgrade-btn svg {
+    color: var(--chat-accent) !important;
+}
+
+body.msofi-ai-page .msofi-composer-send-btn svg {
+    color: #ffffff !important;
+}
+
+body.msofi-ai-page .msofi-sidebar-group-label,
+body.msofi-ai-page .msofi-topbar-title-label,
+body.msofi-ai-page .msofi-sidebar-link-icon,
+body.msofi-ai-page .msofi-sidebar-search,
+body.msofi-ai-page .msofi-sidebar-collapse-btn,
+body.msofi-ai-page .msofi-sidebar-profile-meta small,
+body.msofi-ai-page .conversation-history-empty,
+body.msofi-ai-page .conversation-search-result-meta,
+body.msofi-ai-page .msofi-composer-menu-heading,
+body.msofi-ai-page .msofi-attachment-menu-description,
+body.msofi-ai-page .msofi-attachment-preview #attachment-name,
+body.msofi-ai-page .ai-message-action,
+body.msofi-ai-page .ai-message-attribution,
+body.msofi-ai-page .ai-message-attribution strong,
+body.msofi-ai-page .ai-message-attribution span,
+body.msofi-ai-page .msofi-toast-body {
+    color: var(--chat-muted) !important;
+}
+
+body.msofi-ai-page .msofi-welcome-card,
+body.msofi-ai-page #welcome-message-card {
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+body.msofi-ai-page .msofi-welcome-card h1,
+body.msofi-ai-page .msofi-welcome-card h2,
+body.msofi-ai-page .msofi-welcome-description,
+body.msofi-ai-page .msofi-starter-prompt,
+body.msofi-ai-page .msofi-starter-prompt-title,
+body.msofi-ai-page .ai-message-bubble,
+body.msofi-ai-page .ai-message-body,
+body.msofi-ai-page .ai-response-stream,
+body.msofi-ai-page .ai-markdown-paragraph,
+body.msofi-ai-page .ai-markdown-list li,
+body.msofi-ai-page .ai-markdown-heading,
+body.msofi-ai-page .ai-markdown-table th,
+body.msofi-ai-page .ai-markdown-table td,
+body.msofi-ai-page .ai-bubble-label,
+body.msofi-ai-page .msofi-library-results,
+body.msofi-ai-page .msofi-library-selection-card {
+    color: var(--chat-text) !important;
+}
+
+body.msofi-ai-page .msofi-welcome-eyebrow,
+body.msofi-ai-page .msofi-sidebar-profile-meta strong,
+body.msofi-ai-page .msofi-starter-prompt-title {
+    color: var(--chat-accent) !important;
+}
+
+body.msofi-ai-page .msofi-starter-prompt {
+    border-color: var(--chat-border) !important;
+    background: var(--chat-surface) !important;
+}
+
+body.msofi-ai-page .msofi-starter-prompt:hover {
+    border-color: var(--chat-accent) !important;
+    background: var(--chat-accent-soft) !important;
+}
+
+body.msofi-ai-page .ai-message-bubble {
+    border-color: transparent !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+body.msofi-ai-page .ai-message-bubble-user {
+    border-color: transparent !important;
+    background: var(--chat-user) !important;
+}
+
+body.msofi-ai-page .ai-code-block,
+body.msofi-ai-page .ai-inline-code {
+    border-color: var(--chat-border) !important;
+    background: var(--chat-code) !important;
+    color: var(--chat-text) !important;
+}
+
+body.msofi-ai-page .msofi-composer-send-btn {
+    background: var(--chat-accent) !important;
+    color: #ffffff !important;
+}
+
+body.msofi-ai-page .msofi-composer-send-btn:disabled {
+    background: var(--chat-hover) !important;
+    color: var(--chat-muted) !important;
+}
+
+body.msofi-ai-page #ai-disclaimer-banner {
+    border-color: var(--chat-border) !important;
+    background: var(--chat-surface-muted) !important;
+    color: var(--chat-text) !important;
+}
+
+body.msofi-ai-page #ai-disclaimer-banner strong,
+body.msofi-ai-page #ai-disclaimer-banner span {
+    background: transparent !important;
+    color: var(--chat-text) !important;
+}
+
+body.msofi-ai-page [hidden] {
+    display: none !important;
+}
+
+body.msofi-ai-page .msofi-workspace-shell {
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+    min-width: 0;
+}
+
+body.msofi-ai-page .msofi-chat-main {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+}
+
+body.msofi-ai-page .msofi-sidebar-panel {
+    flex-shrink: 0;
+}
+
+body.msofi-ai-page .ai-markdown-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+}
+
+body.msofi-ai-page .ai-markdown-table {
+    max-width: 100%;
+    white-space: normal;
+}
+
+body.msofi-ai-page .ai-code-block {
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+}
+
+body.msofi-ai-page .ai-message-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    opacity: 1;
+}
+
+body.msofi-ai-page .ai-message-bubble-user .ai-message-body {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+body.msofi-ai-page .ai-markdown-blockquote {
+    margin: 8px 0 14px;
+    padding: 2px 0 2px 14px;
+    border-left: 3px solid var(--chat-accent);
+    color: var(--chat-muted);
+}
+
+body.msofi-ai-page .msofi-modal-card .msofi-rename-label {
+    display: block;
+    margin: 14px 0 6px;
+    color: var(--chat-text);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+body.msofi-ai-page .msofi-modal-card #msofi-conversation-name {
+    width: 100%;
+    min-height: 42px;
+    padding: 9px 11px;
+    border: 1px solid var(--chat-border);
+    border-radius: 9px;
+    background: var(--chat-surface-muted);
+    color: var(--chat-text);
+    font: inherit;
+}
+
+body.msofi-ai-page .msofi-modal-card .msofi-toast-body {
+    margin: 6px 0 0;
+}
