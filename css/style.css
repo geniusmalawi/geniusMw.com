@@ -4422,12 +4422,12 @@ body.msofi-brand-page {
 }
 
 .msofi-ai-page #welcome-message-card .msofi-welcome-art {
-    width: min(310px, 75vw) !important;
-    max-height: 210px;
+    width: min(190px, 42vw) !important;
+    max-height: 172px;
     height: auto !important;
-    margin: 0 auto 22px;
+    margin: 0 auto 12px;
     object-fit: contain;
-    border-radius: 20px;
+    border-radius: 12px;
     filter: drop-shadow(0 12px 20px rgba(27, 74, 133, 0.1));
 }
 
@@ -6609,6 +6609,85 @@ body.msofi-ai-page .msofi-modal-card #msofi-conversation-name {
     border-radius: 9px;
     background: var(--chat-surface-muted);
     color: var(--chat-text);
+}
+
+/* Production viewport and shell guards */
+body.msofi-ai-page {
+    height: 100dvh !important;
+    min-height: 100dvh !important;
+    max-height: 100dvh !important;
+    overflow: hidden !important;
+}
+
+body.msofi-ai-page .msofi-workspace-shell {
+    height: calc(100dvh - var(--chat-header-height)) !important;
+    max-height: calc(100dvh - var(--chat-header-height)) !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+}
+
+body.msofi-ai-page .msofi-chat-main,
+body.msofi-ai-page .msofi-sidebar-panel,
+body.msofi-ai-page #messages-viewport,
+body.msofi-ai-page .msofi-composer-panel {
+    min-width: 0;
+    min-height: 0;
+}
+
+body.msofi-ai-page #messages-viewport {
+    height: auto;
+    max-height: none;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+}
+
+body.msofi-ai-page .msofi-composer-panel {
+    position: relative !important;
+    flex: 0 0 auto !important;
+}
+
+body.msofi-ai-page .msofi-sidebar-nav {
+    min-height: 0;
+    overflow-y: auto !important;
+}
+
+body.msofi-ai-page .conversation-history-list {
+    min-height: 0;
+    overflow-y: auto !important;
+}
+
+body.msofi-ai-page .msofi-topbar-brand img,
+body.msofi-ai-page .ai-assistant-mark {
+    width: 30px;
+    height: 30px;
+    object-fit: contain;
+}
+
+body.msofi-ai-page .msofi-sidebar-brand-logo {
+    width: 118px !important;
+    height: 46px !important;
+    object-fit: contain;
+}
+
+body.msofi-ai-page .msofi-welcome-art,
+body.msofi-ai-page #welcome-message-card .msofi-welcome-art {
+    width: min(190px, 42vw) !important;
+    max-height: 172px !important;
+    height: auto !important;
+    object-fit: contain;
+}
+
+@media (max-width: 640px) {
+    body.msofi-ai-page .msofi-welcome-art,
+    body.msofi-ai-page #welcome-message-card .msofi-welcome-art {
+        width: min(150px, 40vw) !important;
+        max-height: 132px !important;
+    }
+
+    body.msofi-ai-page .msofi-sidebar-brand-logo {
+        width: 118px !important;
+        height: 46px !important;
+    }
     font: inherit;
 }
 
