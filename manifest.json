@@ -1,7 +1,7 @@
 {
-    "name": "Genius Malawi",
-    "short_name": "GeniusMW",
-    "description": "Genius Malawi is focused on Msofi AI, your assistant for learning, writing, coding, and more.",
+    "name": "Msofi AI",
+    "short_name": "Msofi AI",
+    "description": "Msofi AI is your assistant for learning, writing, coding, translation, and working with files.",
     "start_url": "/index.html",
     "scope": "/",
     "display": "standalone",
@@ -32,5 +32,5 @@
         }
     ]
     ,
-    "version": "2026.1.8"
+    "version": "2026.1.12"
 }

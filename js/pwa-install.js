@@ -153,7 +153,7 @@ async function handleInstallAction() {
     }
 
     if (isIos) {
-        showInstallHint('Tap Share, then Add to Home Screen to install Genius Malawi on your device.');
+        showInstallHint('Tap Share, then Add to Home Screen to install Msofi AI on your device.');
         return;
     }
 
