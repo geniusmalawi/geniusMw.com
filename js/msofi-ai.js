@@ -9,6 +9,7 @@
 
 import { supabase, authAPI, storageAPI, validateFile, subscribeToProfileUpdates } from './supabase.js';
 import { detectLibraryIntent, searchMebvLibrary, escapeHtml } from './msofi-gateway.js';
+import { ENV } from './env.js';
 
 const DEBUG = false;
 const debugLog = (...args) => {
@@ -25,6 +26,7 @@ let userProfile = null;
 let activeConversationId = null;
 let currentDailyUsage = { chat_count: 0, pdf_upload_count: 0, image_gen_count: 0 };
 let attachedFileInstance = null;
+let attachedFilePreviewUrl = null;
 let pendingLibraryResults = null;
 let pendingLibraryQuery = null;
 let activeLibraryDocumentId = null;
@@ -38,6 +40,11 @@ let profilePhotoFile = null;
 let messageToolbarSequence = 0;
 let suppressAutoScroll = false;
 let scrollToBottomButton = null;
+let messageResizeObserver = null;
+let messageMutationObserver = null;
+let pendingScrollFrame = 0;
+let activeGenerationController = null;
+let submissionInFlight = false;
 let profileSaveInFlight = false;
 let sidebarSearchActiveIndex = -1;
 const SCROLL_BOTTOM_DISTANCE = 160;
@@ -810,7 +817,7 @@ function setActiveConversation(conversationId) {
     activeLibraryDocumentId = conversation.messages?.[conversation.messages.length - 1]?.library_document_id || null;
     pendingLibraryResults = null;
     pendingLibraryQuery = null;
-    renderPersistedConversationHistory();
+    renderPersistedConversationHistory({ forceScroll: true });
     renderConversationHistoryList();
 }
 
@@ -934,7 +941,27 @@ function renameActiveConversation() {
     });
 }
 
-function addMessageToConversation(conversationId, prompt, response, rowId, createdAt, libraryDocumentId = activeLibraryDocumentId) {
+function findRenderedTurnBubbles(prompt, response) {
+    const viewport = document.getElementById('messages-viewport');
+    if (!viewport) return null;
+
+    const userBubbles = Array.from(viewport.querySelectorAll('.ai-message-bubble-user'));
+    const userBubble = userBubbles.reverse().find((bubble) =>
+        bubble.dataset.messageText === prompt ||
+        (prompt === 'Uploaded attachment' && bubble.querySelector('.msofi-message-attachment'))
+    );
+    const assistantBubbles = Array.from(viewport.querySelectorAll('.ai-message-bubble[data-role="assistant"]'));
+    const assistantBubble = assistantBubbles.reverse().find((bubble) => bubble.dataset.messageText === response);
+    return userBubble && assistantBubble ? { userBubble, assistantBubble } : null;
+}
+
+function hasRenderedPersistedTurn(turnId) {
+    const viewport = document.getElementById('messages-viewport');
+    return Array.from(viewport?.querySelectorAll('[data-persisted-turn-id]') || [])
+        .some((bubble) => bubble.dataset.persistedTurnId === turnId);
+}
+
+function addMessageToConversation(conversationId, prompt, response, rowId, createdAt, libraryDocumentId = activeLibraryDocumentId, preserveLiveBubbles = false) {
     const conversation = getConversationById(conversationId) || createConversationRecord(conversationId, 'New Conversation', createdAt || new Date().toISOString());
     if (!conversationHistory.some((entry) => entry.id === conversationId)) {
         conversationHistory = [conversation, ...conversationHistory];
@@ -961,7 +988,13 @@ function addMessageToConversation(conversationId, prompt, response, rowId, creat
 
     if (activeConversationId === conversationId) {
         persistedConversationTurns = conversation.messages.map((entry) => ({ ...entry }));
-        renderPersistedConversationHistory();
+        const liveBubbles = preserveLiveBubbles ? findRenderedTurnBubbles(message.prompt, message.response) : null;
+        if (liveBubbles && rowId) {
+            liveBubbles.userBubble.dataset.persistedTurnId = rowId;
+            liveBubbles.assistantBubble.dataset.persistedTurnId = rowId;
+        } else {
+            renderPersistedConversationHistory();
+        }
     }
 
     renderConversationHistoryList();
@@ -1089,7 +1122,7 @@ async function deleteCurrentConversation() {
         activeConversationId = nextConversation?.id || null;
         persistedConversationTurns = (nextConversation?.messages || []).map((entry) => ({ ...entry }));
         activeLibraryDocumentId = nextConversation?.messages?.[nextConversation.messages.length - 1]?.library_document_id || null;
-        renderPersistedConversationHistory();
+        renderPersistedConversationHistory({ forceScroll: true });
     } else {
         activeConversationId = null;
         activeLibraryDocumentId = null;
@@ -1098,7 +1131,7 @@ async function deleteCurrentConversation() {
     }
 
     renderConversationHistoryList();
-    renderPersistedConversationHistory();
+    renderPersistedConversationHistory({ forceScroll: true });
     showFeedback({ title: 'Conversation deleted', body: 'The selected chat was removed from your workspace.', tone: 'success' });
 }
 
@@ -1248,21 +1281,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         console.error('FAILED:', 'setupMessagingSubmission', err);
     }
 
-    window.addEventListener('focus', () => {
-        scrollViewportToBottom(true);
-    });
-
+    window.addEventListener('focus', () => scrollViewportToBottom());
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-            scrollViewportToBottom(true);
-        }
+        if (document.visibilityState === 'visible') scrollViewportToBottom();
     });
 
     try {
         debugLog('START:', 'loadPersistedConversationHistory');
         await loadPersistedConversationHistory();
         debugLog('SUCCESS:', 'loadPersistedConversationHistory');
-        window.requestAnimationFrame(() => scrollViewportToBottom(true));
     } catch (err) {
         console.error('FAILED:', 'loadPersistedConversationHistory', err);
         console.warn('Conversation bootstrap warning:', err?.message || err);
@@ -1514,10 +1541,20 @@ function showConversationWelcomeCard() {
     const viewport = document.getElementById('messages-viewport');
     if (!viewport) return;
 
+    releaseMessagePreviewUrls(viewport);
+    suppressAutoScroll = true;
     viewport.innerHTML = getConversationWelcomeMarkup();
+    viewport.scrollTop = 0;
+    hideScrollToBottomButton();
 }
 
-function renderPersistedConversationHistory() {
+function releaseMessagePreviewUrls(viewport) {
+    viewport.querySelectorAll('[data-attachment-preview-url]').forEach((bubble) => {
+        URL.revokeObjectURL(bubble.dataset.attachmentPreviewUrl);
+    });
+}
+
+function renderPersistedConversationHistory({ forceScroll = false } = {}) {
     const viewport = document.getElementById('messages-viewport');
     if (!viewport) return;
 
@@ -1528,12 +1565,25 @@ function renderPersistedConversationHistory() {
         return;
     }
 
+    const previousScrollTop = viewport.scrollTop;
+    const shouldStickToBottom = forceScroll || isViewportNearBottom(viewport);
+    if (!shouldStickToBottom) suppressAutoScroll = true;
+
+    releaseMessagePreviewUrls(viewport);
     viewport.innerHTML = '';
     persistedConversationTurns.forEach((turn) => {
-        appendMessageBubble('user', turn.prompt);
-        appendMessageBubble('msofi', turn.response);
+        appendMessageBubble('user', turn.prompt, false, null, null, turn.id, false);
+        appendMessageBubble('msofi', turn.response, false, null, null, turn.id, false);
     });
-    window.requestAnimationFrame(() => scrollViewportToBottom(true));
+    window.requestAnimationFrame(() => {
+        if (shouldStickToBottom) {
+            scrollViewportToBottom(true);
+            return;
+        }
+
+        viewport.scrollTop = Math.min(previousScrollTop, viewport.scrollHeight - viewport.clientHeight);
+        updateScrollToBottomButton();
+    });
 }
 
 async function loadPersistedConversationHistory() {
@@ -1589,7 +1639,7 @@ async function loadPersistedConversationHistory() {
         const activeConversation = getConversationById(activeConversationId);
         persistedConversationTurns = (activeConversation?.messages || []).map((entry) => ({ ...entry }));
         activeLibraryDocumentId = activeConversation?.messages?.[activeConversation.messages.length - 1]?.library_document_id || null;
-        renderPersistedConversationHistory();
+        renderPersistedConversationHistory({ forceScroll: true });
         renderConversationHistoryList();
         subscribeToConversationHistory();
     } catch (err) {
@@ -1598,7 +1648,7 @@ async function loadPersistedConversationHistory() {
         activeConversationId = null;
         activeLibraryDocumentId = null;
         persistedConversationTurns = [];
-        renderPersistedConversationHistory();
+        renderPersistedConversationHistory({ forceScroll: true });
         renderConversationHistoryList();
     }
 }
@@ -1646,7 +1696,15 @@ function subscribeToConversationHistory() {
                 if (activeConversationId === conversationId) {
                     persistedConversationTurns = conversation.messages.map((entry) => ({ ...entry }));
                     activeLibraryDocumentId = metadata.library_document_id || null;
-                    renderPersistedConversationHistory();
+                    const liveTurn = submissionInFlight
+                        ? findRenderedTurnBubbles(row.prompt || '', row.response || '')
+                        : null;
+                    if (liveTurn) {
+                        liveTurn.userBubble.dataset.persistedTurnId = row.id;
+                        liveTurn.assistantBubble.dataset.persistedTurnId = row.id;
+                    } else if (!hasRenderedPersistedTurn(row.id)) {
+                        renderPersistedConversationHistory();
+                    }
                 }
                 renderConversationHistoryList();
             }
@@ -1715,10 +1773,54 @@ async function persistCurrentConversationTurn(prompt, response, libraryDocumentI
 
         if (error) throw error;
 
-        addMessageToConversation(conversationId, normalizedPrompt || 'Uploaded attachment', normalizedResponse || 'No response captured', data?.id, data?.created_at, libraryDocumentId);
+        addMessageToConversation(
+            conversationId,
+            normalizedPrompt || 'Uploaded attachment',
+            normalizedResponse || 'No response captured',
+            data?.id,
+            data?.created_at,
+            libraryDocumentId,
+            true
+        );
     } catch (err) {
         console.warn('Unable to persist Msofi AI conversation history:', err?.message || err);
     }
+}
+
+async function updateConversationTurnResponse(turnId, response, libraryDocumentId = activeLibraryDocumentId) {
+    const conversation = getConversationById(activeConversationId);
+    const turn = conversation?.messages?.find((entry) => entry.id === turnId);
+    if (!conversation || !turn) {
+        throw new Error('The conversation turn to regenerate is no longer available.');
+    }
+
+    const updatedAt = new Date().toISOString();
+    if (currentUser?.id) {
+        const metadata = buildConversationMetadata(
+            conversation.id,
+            conversation.title || generateConversationTitle(turn.prompt),
+            conversation.pinned || false,
+            updatedAt,
+            libraryDocumentId
+        );
+        const { data, error } = await supabase
+            .from('ai_chat_history')
+            .update({ response, model: metadata })
+            .eq('id', turnId)
+            .eq('user_id', currentUser.id)
+            .select('id')
+            .single();
+        if (error) throw error;
+        if (!data?.id) throw new Error('The regenerated response was not saved to chat history.');
+    }
+
+    turn.response = response;
+    turn.created_at = updatedAt;
+    turn.library_document_id = libraryDocumentId || null;
+    conversation.updated_at = updatedAt;
+    persistedConversationTurns = conversation.messages.map((entry) => ({ ...entry }));
+    renderConversationHistoryList();
+    renderPersistedConversationHistory();
 }
 
 // Increment local resource counters upon message dispatch success
@@ -1768,7 +1870,7 @@ function setupModeSwitcher() {
         if (imageModeButton) {
             const isImageMode = mode === 'image';
             imageModeButton.setAttribute('aria-pressed', String(isImageMode));
-            imageModeButton.setAttribute('aria-label', isImageMode ? 'Image generation mode selected' : 'Switch to image generation mode');
+            imageModeButton.setAttribute('aria-label', isImageMode ? 'Image analysis mode selected' : 'Switch to image analysis mode');
         }
 
         if (!banner) return;
@@ -2367,7 +2469,7 @@ function setupSidebarNavigation() {
             if (action === 'images') {
                 modeSelect.value = 'image';
                 window.changeAIMode();
-                showFeedback({ title: 'Image mode enabled', body: 'Msofi AI is ready for image generation requests.', tone: 'success' });
+                showFeedback({ title: 'Image analysis ready', body: 'Attach a supported image to ask Msofi AI about its contents.', tone: 'info' });
                 closeDrawerOnSelection();
                 return;
             }
@@ -2539,6 +2641,7 @@ function setupAttachmentFlow() {
     const fileUploader = document.getElementById('ai-file-uploader');
     const previewBox = document.getElementById('attachment-preview-box');
     const previewName = document.getElementById('attachment-name');
+    const previewImage = document.getElementById('attachment-preview-image');
     const cancelBtn = document.getElementById('cancel-attachment-btn');
     const trigger = document.getElementById('attachment-menu-trigger');
 
@@ -2546,13 +2649,8 @@ function setupAttachmentFlow() {
     trigger.dataset.attachmentBound = 'true';
 
     const attachmentMenuOptions = [
-        { id: 'document', label: 'Upload document', accept: '.pdf,.doc,.docx,.txt,.rtf,.odt', description: 'PDF, DOC, DOCX, TXT, RTF, ODT' },
-        { id: 'image', label: 'Upload image', accept: 'image/*', description: 'JPG, JPEG, PNG, GIF, WEBP, BMP' },
-        { id: 'video', label: 'Upload video', accept: 'video/*', description: 'MP4, MOV, AVI, MKV, WEBM' },
-        { id: 'audio', label: 'Upload audio', accept: 'audio/*', description: 'MP3, WAV, AAC, OGG, M4A' },
-        { id: 'spreadsheet', label: 'Upload spreadsheet', accept: '.xls,.xlsx,.csv,.ods', description: 'XLS, XLSX, CSV, ODS' },
-        { id: 'presentation', label: 'Upload presentation', accept: '.ppt,.pptx,.odp', description: 'PPT, PPTX, ODP' },
-        { id: 'any', label: 'Upload another file', accept: '*/*', description: 'Other supported formats' }
+        { id: 'document', label: 'Upload PDF', accept: 'application/pdf,.pdf', description: 'PDF documents up to 20 MB' },
+        { id: 'image', label: 'Upload image', accept: 'image/jpeg,image/png,image/webp,image/gif', description: 'JPEG, PNG, WebP, or GIF up to 20 MB' }
     ];
 
     let activeMenu = null;
@@ -2659,22 +2757,34 @@ function setupAttachmentFlow() {
         const file = fileUploader.files[0];
         if (!file) return;
 
-        const validation = validateFile(file, 'chat_file');
+        const validation = validateFile(file, 'ai_chat_attachment');
         if (!validation.valid) {
             showFeedback({ title: 'Attachment issue', body: validation.error, tone: 'warning' });
             fileUploader.value = '';
             return;
         }
 
+        if (attachedFilePreviewUrl) URL.revokeObjectURL(attachedFilePreviewUrl);
         attachedFileInstance = file;
+        attachedFilePreviewUrl = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
         previewName.textContent = `${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
+        if (previewImage) {
+            previewImage.hidden = !attachedFilePreviewUrl;
+            previewImage.src = attachedFilePreviewUrl || '';
+        }
         previewBox.hidden = false;
         document.getElementById('chat-text-input')?.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
     cancelBtn.addEventListener('click', () => {
+        if (attachedFilePreviewUrl) URL.revokeObjectURL(attachedFilePreviewUrl);
+        attachedFilePreviewUrl = null;
         attachedFileInstance = null;
         fileUploader.value = '';
+        if (previewImage) {
+            previewImage.removeAttribute('src');
+            previewImage.hidden = true;
+        }
         previewBox.hidden = true;
         document.getElementById('chat-text-input')?.dispatchEvent(new Event('input', { bubbles: true }));
     });
@@ -2865,12 +2975,74 @@ function renderInlineMarkdown(text) {
         .replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
 }
 
-function buildMarkdownBlocks(text) {
+function buildCodeBlockMarkup(code, language = '') {
+    const languageLabel = escapeHtml(language || 'Code');
+    return `
+        <div class="ai-code-block-container">
+            <div class="ai-code-block-header">
+                <span>${languageLabel}</span>
+                <button type="button" class="ai-code-copy-btn" data-code-copy aria-label="Copy code">Copy code</button>
+            </div>
+            <pre class="ai-code-block"><code>${escapeHtml(code)}</code></pre>
+        </div>
+    `;
+}
+
+function sanitizeAssistantMarkup(markup, allowLibraryActions = false) {
+    const template = document.createElement('template');
+    template.innerHTML = String(markup || '');
+
+    const allowedTags = new Set([
+        'A', 'B', 'BLOCKQUOTE', 'BR', 'BUTTON', 'CODE', 'DIV', 'EM', 'H1', 'H2', 'H3',
+        'H4', 'H5', 'H6', 'I', 'LI', 'OL', 'P', 'PRE', 'SMALL', 'SPAN', 'STRONG',
+        'TABLE', 'TBODY', 'TD', 'TH', 'THEAD', 'TR', 'UL'
+    ]);
+    const allowedAttributes = new Set(['class', 'href', 'target', 'rel', 'type', 'role', 'aria-label']);
+    if (allowLibraryActions) {
+        ['data-library-document-action', 'data-library-document-id', 'data-library-document-name']
+            .forEach((attribute) => allowedAttributes.add(attribute));
+    }
+
+    template.content.querySelectorAll('*').forEach((element) => {
+        if (!allowedTags.has(element.tagName)) {
+            if (['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'SVG', 'MATH'].includes(element.tagName)) {
+                element.remove();
+            } else {
+                element.replaceWith(...Array.from(element.childNodes));
+            }
+            return;
+        }
+
+        Array.from(element.attributes).forEach((attribute) => {
+            if (!allowedAttributes.has(attribute.name) && !attribute.name.startsWith('aria-')) {
+                element.removeAttribute(attribute.name);
+            }
+        });
+
+        if (element.tagName === 'A') {
+            try {
+                const link = new URL(element.getAttribute('href') || '', window.location.href);
+                if (!['http:', 'https:'].includes(link.protocol)) element.removeAttribute('href');
+            } catch {
+                element.removeAttribute('href');
+            }
+            if (element.getAttribute('target') === '_blank') {
+                element.setAttribute('rel', 'noopener noreferrer');
+            } else {
+                element.removeAttribute('target');
+            }
+        }
+    });
+
+    return template.innerHTML;
+}
+
+function buildMarkdownBlocks(text, allowLibraryActions = false) {
     const raw = String(text || '').trim();
     if (!raw) return [];
 
     if (/<\/?[a-z][\s\S]*>/i.test(raw) && !/^\s*(#{1,6}\s|[-*]\s|\d+\.\s|```|[|].*[|])/.test(raw)) {
-        return [{ type: 'html', html: raw, text: raw }];
+        return [{ type: 'html', html: sanitizeAssistantMarkup(raw, allowLibraryActions), text: raw }];
     }
 
     const lines = raw.replace(/\r\n/g, '\n').split('\n');
@@ -2887,6 +3059,7 @@ function buildMarkdownBlocks(text) {
         }
 
         if (/^```/.test(trimmed)) {
+            const language = trimmed.slice(3).trim().split(/\s+/)[0] || '';
             const codeLines = [];
             index += 1;
             while (index < lines.length && !/^```/.test(lines[index].trim())) {
@@ -2897,7 +3070,7 @@ function buildMarkdownBlocks(text) {
             const codeText = codeLines.join('\n');
             blocks.push({
                 type: 'code',
-                html: `<pre class="ai-code-block">${escapeHtml(codeText)}</pre>`,
+                html: buildCodeBlockMarkup(codeText, language),
                 text: codeText
             });
             continue;
@@ -3002,15 +3175,15 @@ function buildMarkdownBlocks(text) {
     return blocks;
 }
 
-function formatAssistantResponse(text, isCode = false) {
+function formatAssistantResponse(text, isCode = false, allowLibraryActions = false) {
     const raw = String(text || '').trim();
     if (!raw) return '';
 
     if (isCode) {
-        return `<pre class="ai-code-block">${escapeHtml(raw)}</pre>`;
+        return buildCodeBlockMarkup(raw);
     }
 
-    const blocks = buildMarkdownBlocks(raw);
+    const blocks = buildMarkdownBlocks(raw, allowLibraryActions);
     if (!blocks.length) return '';
     return blocks.map((block) => block.html).join('');
 }
@@ -3085,9 +3258,19 @@ function hideScrollToBottomButton() {
     scrollToBottomButton.setAttribute('hidden', 'hidden');
 }
 
+function scheduleScrollToLatest() {
+    if (suppressAutoScroll || pendingScrollFrame) return;
+    pendingScrollFrame = window.requestAnimationFrame(() => {
+        pendingScrollFrame = 0;
+        if (!suppressAutoScroll) scrollViewportToBottom();
+        updateScrollToBottomButton();
+    });
+}
+
 function scrollViewportToBottom(force = false, smooth = false) {
     const viewport = document.getElementById('messages-viewport');
     if (!viewport) return;
+    if (!force && document.getElementById('welcome-message-card')) return;
 
     const distanceFromBottom = viewport.scrollHeight - (viewport.scrollTop + viewport.clientHeight);
     if (!force && distanceFromBottom > SCROLL_BOTTOM_DISTANCE) {
@@ -3122,17 +3305,20 @@ function updateScrollToBottomButton() {
 function createScrollToBottomButton() {
     if (scrollToBottomButton) return;
 
-    scrollToBottomButton = document.createElement('button');
-    scrollToBottomButton.type = 'button';
-    scrollToBottomButton.className = 'msofi-scroll-to-bottom-btn';
-    scrollToBottomButton.setAttribute('hidden', 'hidden');
-    scrollToBottomButton.setAttribute('aria-label', 'Scroll to latest message');
-    scrollToBottomButton.innerHTML = '↓';
+    scrollToBottomButton = document.getElementById('msofi-scroll-to-bottom-btn');
+    if (!scrollToBottomButton) {
+        scrollToBottomButton = document.createElement('button');
+        scrollToBottomButton.type = 'button';
+        scrollToBottomButton.id = 'msofi-scroll-to-bottom-btn';
+        scrollToBottomButton.className = 'msofi-scroll-to-bottom-btn';
+        scrollToBottomButton.setAttribute('hidden', 'hidden');
+        scrollToBottomButton.setAttribute('aria-label', 'Scroll to latest message');
+        scrollToBottomButton.textContent = '↓';
+        document.querySelector('.msofi-chat-main')?.appendChild(scrollToBottomButton);
+    }
     scrollToBottomButton.addEventListener('click', () => {
         scrollViewportToBottom(true, true);
     });
-
-    document.body.appendChild(scrollToBottomButton);
 }
 
 function scrollMessagesViewport(force = false) {
@@ -3153,6 +3339,35 @@ function setupMessageViewportAutoScroll() {
         suppressAutoScroll = !isViewportNearBottom(viewport);
         updateScrollToBottomButton();
     }, { passive: true });
+
+    const composer = document.querySelector('.msofi-composer-panel');
+    if (typeof ResizeObserver === 'function') {
+        messageResizeObserver = new ResizeObserver(() => {
+            if (composer) {
+                viewport.parentElement?.style.setProperty('--msofi-composer-height', `${composer.offsetHeight}px`);
+            }
+            scheduleScrollToLatest();
+            updateScrollToBottomButton();
+        });
+        messageResizeObserver.observe(viewport);
+        if (composer) messageResizeObserver.observe(composer);
+        Array.from(viewport.children).forEach((child) => messageResizeObserver.observe(child));
+    }
+
+    if (typeof MutationObserver === 'function') {
+        messageMutationObserver = new MutationObserver((records) => {
+            records.forEach((record) => {
+                record.addedNodes.forEach((node) => {
+                    if (node instanceof Element) {
+                        messageResizeObserver?.observe(node);
+                        node.querySelectorAll('*').forEach((child) => messageResizeObserver?.observe(child));
+                    }
+                });
+            });
+            scheduleScrollToLatest();
+        });
+        messageMutationObserver.observe(viewport, { childList: true, subtree: true, characterData: true });
+    }
 }
 
 function appendTypingIndicatorBubble(anchorBubble = null) {
@@ -3198,7 +3413,7 @@ function addDeveloperAttribution(bubble) {
     bubble.dataset.developerAttribution = 'true';
 }
 
-function renderAssistantResponseBubble(bubble, text, isCode = false) {
+function renderAssistantResponseBubble(bubble, text, isCode = false, allowLibraryActions = false) {
     if (!bubble) return;
 
     const streamHost = bubble.querySelector('.ai-response-stream');
@@ -3210,17 +3425,26 @@ function renderAssistantResponseBubble(bubble, text, isCode = false) {
     } else {
         streamHost.innerHTML = isCode
             ? `<pre class="ai-code-block">${escapeHtml(raw)}</pre>`
-            : formatAssistantResponse(raw);
+            : formatAssistantResponse(raw, false, allowLibraryActions);
     }
 
     bubble.dataset.messageText = raw;
     addDeveloperAttribution(bubble);
+    bubble.querySelectorAll('.ai-message-toolbar').forEach((toolbar) => toolbar.remove());
     bubble.insertAdjacentHTML('beforeend', buildMessageToolbarHtml(raw, 'assistant'));
     bubble.classList.add('stream-complete');
     scrollMessagesViewport();
 }
 
-function appendMessageBubble(sender, text, isCode = false, anchorBubble = null) {
+function renderAssistantResponseProgress(bubble, text) {
+    const streamHost = bubble?.querySelector('.ai-response-stream');
+    if (!streamHost) return;
+    streamHost.textContent = text;
+    bubble.dataset.messageText = text;
+    scheduleScrollToLatest();
+}
+
+function appendMessageBubble(sender, text, isCode = false, anchorBubble = null, attachment = null, persistedTurnId = null, shouldScroll = true) {
     const viewport = document.getElementById('messages-viewport');
     if (!viewport) return null;
 
@@ -3234,14 +3458,26 @@ function appendMessageBubble(sender, text, isCode = false, anchorBubble = null) 
         : isCode
         ? `<pre class="ai-code-block">${text}</pre>`
         : isHtmlMarkup
-            ? text
+            ? sanitizeAssistantMarkup(text)
             : `<span class="ai-message-body">${formatAssistantResponse(text)}</span>`;
 
     const bubble = document.createElement('div');
     bubble.className = sender === 'user' ? 'ai-message-bubble ai-message-bubble-user' : 'ai-message-bubble ai-message-bubble-assistant';
     bubble.dataset.role = sender === 'user' ? 'user' : 'assistant';
     bubble.dataset.messageId = `msg-${Date.now()}-${messageToolbarSequence++}`;
+    if (persistedTurnId) bubble.dataset.persistedTurnId = persistedTurnId;
     bubble.dataset.messageText = sender === 'user' ? String(text || '') : stripMessageMarkup(text || '');
+    let attachmentMarkup = '';
+    if (sender === 'user' && attachment) {
+        const previewUrl = attachment.type?.startsWith('image/') ? URL.createObjectURL(attachment) : null;
+        if (previewUrl) bubble.dataset.attachmentPreviewUrl = previewUrl;
+        attachmentMarkup = `
+            <div class="msofi-message-attachment${previewUrl ? ' msofi-message-attachment-image' : ''}">
+                ${previewUrl ? `<img src="${escapeHtml(previewUrl)}" alt="${escapeHtml(attachment.name || 'Attached image')}">` : '<span class="msofi-message-attachment-icon" aria-hidden="true">PDF</span>'}
+                <span>${escapeHtml(attachment.name || 'Attachment')}</span>
+            </div>
+        `;
+    }
 
     const senderName = sender === 'user'
         ? '<strong class="ai-bubble-label">You</strong>'
@@ -3251,6 +3487,7 @@ function appendMessageBubble(sender, text, isCode = false, anchorBubble = null) 
         : '';
     bubble.innerHTML = `
         ${senderName}
+        ${attachmentMarkup}
         ${cleanText}
         ${attribution}
         ${sender === 'system' ? '' : buildMessageToolbarHtml(text, sender)}
@@ -3262,35 +3499,129 @@ function appendMessageBubble(sender, text, isCode = false, anchorBubble = null) 
         viewport.appendChild(bubble);
     }
 
-    scrollMessagesViewport(true);
+    if (shouldScroll) scrollMessagesViewport(true);
     return bubble;
 }
 
+async function readGeminiEventStream(response, onChunk) {
+    if (!response.body?.getReader) {
+        throw new Error('The browser could not read the streamed AI response.');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    const readEvent = (line) => {
+        if (!line.startsWith('data:')) return;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') return;
+
+        let eventData;
+        try {
+            eventData = JSON.parse(payload);
+        } catch {
+            return;
+        }
+        if (eventData.error?.message || eventData.error) {
+            throw new Error(eventData.error?.message || String(eventData.error));
+        }
+
+        const text = (eventData.candidates || [])
+            .flatMap((candidate) => candidate.content?.parts || [])
+            .map((part) => part.text || '')
+            .join('');
+        if (text) onChunk(text);
+    };
+
+    while (true) {
+        const { done, value } = await reader.read();
+        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() || '';
+        lines.forEach(readEvent);
+        if (done) break;
+    }
+    if (buffer.trim()) readEvent(buffer.trim());
+}
+
 /**
- * Executes communication with the secure msofi-ai Edge Function.
- * Implements a single automatic retry block on network/CORS interruptions.
+ * Sends authenticated requests to the existing Edge Function and reads Gemini's SSE stream.
  */
-async function callMsofiEdgeFunction(messageText, mode, fileUrl, context = {}, allowRetry = true) {
+async function callMsofiEdgeFunction(messageText, mode, fileUrl, context = {}, requestOptions = {}) {
+    let streamedText = '';
     try {
-        const { data, error } = await supabase.functions.invoke('msofi-ai', {
-            body: {
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError) throw sessionError;
+        const accessToken = sessionData?.session?.access_token;
+        if (!accessToken) throw new Error('Your session has expired. Sign in again to continue.');
+
+        const response = await fetch(`${ENV.SUPABASE_URL.replace(/\/$/, '')}/functions/v1/msofi-ai`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                apikey: ENV.SUPABASE_ANON_KEY,
+                Authorization: `Bearer ${accessToken}`,
+                Accept: 'text/event-stream, application/json'
+            },
+            body: JSON.stringify({
                 message: messageText,
-                mode: mode,
+                mode,
                 file_url: fileUrl,
+                file_path: context.filePath || null,
+                file_mime_type: context.fileMimeType || null,
                 conversation_id: activeConversationId,
-                library_document_id: context.libraryDocumentId || null
-            }
+                library_document_id: context.libraryDocumentId || null,
+                conversation: context.conversation || [],
+                stream: true
+            }),
+            signal: requestOptions.signal
         });
 
-        if (error) throw error;
-        if (!data || data.error) {
-            throw new Error(data?.error || 'Msofi cloud engines returned empty response parameters.');
+        const contentType = response.headers.get('content-type') || '';
+        if (!response.ok) {
+            const errorData = await response.json().catch(() => ({}));
+            throw new Error(errorData.error || `Msofi AI returned HTTP ${response.status}.`);
         }
-        return data;
+
+        if (contentType.includes('application/json')) {
+            const data = await response.json();
+            if (!data || data.success === false || data.error) {
+                throw new Error(data?.error || 'Msofi AI returned an empty response.');
+            }
+            streamedText = String(data.response || data.reply || '');
+            requestOptions.onChunk?.(streamedText);
+            return { ...data, response: streamedText, stopped: false };
+        }
+
+        await readGeminiEventStream(response, (chunk) => {
+            streamedText += chunk;
+            requestOptions.onChunk?.(streamedText);
+        });
+
+        const citationHeader = response.headers.get('x-msofi-citations');
+        if (citationHeader) {
+            try {
+                streamedText += decodeURIComponent(citationHeader);
+            } catch (error) {
+                console.warn('Unable to decode Msofi AI citation metadata:', error);
+            }
+        }
+        return {
+            response: streamedText,
+            model_used: response.headers.get('x-msofi-model') || '',
+            stopped: false
+        };
     } catch (err) {
-        if (allowRetry) {
-            console.warn("Msofi cloud connection interrupted. Retrying request execution once...", err.message);
-            return await callMsofiEdgeFunction(messageText, mode, fileUrl, context, false);
+        if (requestOptions.signal?.aborted || err?.name === 'AbortError') {
+            return { response: streamedText, stopped: true };
+        }
+        if (requestOptions.allowRetry !== false && !streamedText) {
+            console.warn('Msofi cloud connection interrupted. Retrying request once...', err?.message || err);
+            return callMsofiEdgeFunction(messageText, mode, fileUrl, context, {
+                ...requestOptions,
+                allowRetry: false
+            });
         }
         throw err;
     }
@@ -3300,10 +3631,10 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
     const isPremium = ['premium_user', 'super_admin'].includes(userProfile?.role);
     const currentAttachment = options.attachedFileInstance || attachedFileInstance;
 
-    if (!messageText && !currentAttachment) return;
+    if (submissionInFlight || (!messageText && !currentAttachment)) return;
 
-    if (mode === 'image' && !isPremium && currentDailyUsage.image_gen_count >= 2) {
-        showFeedback({ title: 'Daily limit reached', body: 'Image generation is capped at 2 actions daily on the free tier. Please upgrade for more access.', tone: 'warning' });
+    if (mode === 'image' && !currentAttachment) {
+        showFeedback({ title: 'Attach an image first', body: 'Image analysis needs a supported image. Use the plus menu to attach one.', tone: 'warning' });
         return;
     }
 
@@ -3312,17 +3643,26 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
         return;
     }
 
+    submissionInFlight = true;
     if (!options.suppressUserBubble) {
-        appendMessageBubble('user', messageText || `Uploaded attachment: ${currentAttachment?.name || 'document'}`);
+        appendMessageBubble('user', messageText, false, null, currentAttachment);
     }
 
     let fileUrl = null;
+    let uploadedFile = null;
     let typingBubble = null;
+    let responseText = '';
+    let responseAllowsLibraryActions = false;
+    let requestController = null;
 
     try {
         if (currentAttachment) {
             appendMessageBubble('system', 'Uploading document, secure analysis in progress...');
-            fileUrl = await storageAPI.uploadFile(currentAttachment, 'documents', 'ai_pdf');
+            uploadedFile = await storageAPI.uploadFile(currentAttachment, 'documents', 'ai_chat_attachment', { fullResponse: true });
+            fileUrl = uploadedFile?.publicUrl || null;
+            if (!uploadedFile?.path || !fileUrl) {
+                throw new Error('The secure attachment upload did not return a usable file reference.');
+            }
             await incrementUsage('pdf_upload_count');
             document.getElementById('cancel-attachment-btn').click();
         }
@@ -3330,7 +3670,6 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
         typingBubble = appendTypingIndicatorBubble(options.afterBubble || null);
 
         const libraryIntent = detectLibraryIntent(messageText);
-        let responseText = '';
 
         const selectionIndex = getLibrarySelectionIndex(messageText, pendingLibraryResults);
         if (pendingLibraryResults && selectionIndex >= 0) {
@@ -3341,6 +3680,7 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
                 pendingLibraryResults = null;
                 pendingLibraryQuery = null;
                 responseText = buildLibrarySelectionResultHtml(selectedBook);
+                responseAllowsLibraryActions = true;
             }
         } else if (libraryIntent.isLibraryRequest && (!activeLibraryDocumentId || isExplicitLibrarySearch(messageText))) {
             activeLibraryDocumentId = null;
@@ -3354,6 +3694,7 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
                 pendingLibraryResults = searchResult.results;
                 pendingLibraryQuery = libraryIntent.query;
                 responseText = buildLibrarySelectionListHtml(searchResult.results, libraryIntent.query, searchResult.warning);
+                responseAllowsLibraryActions = true;
             } else if (searchResult.ok) {
                 pendingLibraryResults = null;
                 pendingLibraryQuery = null;
@@ -3362,25 +3703,63 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
                 responseText = `I couldn’t search the indexed MEBV Library just now. ${escapeHtml(searchResult.error || 'Please try again shortly.')}`;
             }
         } else {
+            requestController = new AbortController();
+            activeGenerationController = requestController;
+            const stopButton = document.getElementById('msofi-stop-generation-btn');
+            if (stopButton) stopButton.hidden = false;
+
+            const regenerationIndex = options.regenerateTurnId
+                ? persistedConversationTurns.findIndex((turn) => turn.id === options.regenerateTurnId)
+                : -1;
+            const turnsForContext = regenerationIndex >= 0
+                ? persistedConversationTurns.slice(0, regenerationIndex)
+                : persistedConversationTurns;
+            const conversation = turnsForContext.slice(-12).flatMap((turn) => [
+                { role: 'user', content: String(turn.prompt || '') },
+                { role: 'assistant', content: stripMessageMarkup(turn.response || '') }
+            ]).filter((entry) => entry.content.trim());
+
             const data = await callMsofiEdgeFunction(messageText, mode, fileUrl, {
-                libraryDocumentId: activeLibraryDocumentId
+                libraryDocumentId: activeLibraryDocumentId,
+                filePath: uploadedFile?.path || null,
+                fileMimeType: currentAttachment?.type || null,
+                conversation
+            }, {
+                signal: requestController.signal,
+                onChunk: (text) => renderAssistantResponseProgress(typingBubble, text)
             });
             responseText = data.response || data.reply || '';
+            if (data.stopped && !responseText.trim()) {
+                typingBubble.remove();
+                return false;
+            }
 
             if (data.conversation_id) {
                 activeConversationId = data.conversation_id;
             }
         }
 
-        await incrementUsage(mode === 'image' ? 'image_gen_count' : 'chat_count');
+        await incrementUsage('chat_count');
 
         if (!typingBubble) {
             appendMessageBubble('msofi', responseText, mode === 'coding');
         } else {
-            renderAssistantResponseBubble(typingBubble, responseText, mode === 'coding');
+            renderAssistantResponseBubble(typingBubble, responseText, mode === 'coding', responseAllowsLibraryActions);
         }
 
-        if (currentUser?.id) {
+        if (options.regenerateTurnId) {
+            try {
+                await updateConversationTurnResponse(options.regenerateTurnId, responseText, activeLibraryDocumentId);
+            } catch (error) {
+                console.error('Unable to save regenerated Msofi AI response:', error);
+                showFeedback({
+                    title: 'Response generated but not saved',
+                    body: error?.message || 'The regenerated response could not update conversation history.',
+                    tone: 'error'
+                });
+                return false;
+            }
+        } else if (currentUser?.id) {
             await persistCurrentConversationTurn(
                 messageText || `Uploaded attachment: ${currentAttachment?.name || 'document'}`,
                 responseText,
@@ -3398,12 +3777,26 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
             );
             renderConversationHistoryList();
         }
+        return true;
     } catch (err) {
-        if (typingBubble) {
-            renderAssistantResponseBubble(typingBubble, `Workspace Error: Msofi cloud engines could not be reached. Details: ${err.message}`);
+        if (requestController?.signal.aborted || err?.name === 'AbortError') {
+            if (typingBubble) {
+                if (responseText) renderAssistantResponseBubble(typingBubble, responseText, mode === 'coding');
+                else typingBubble.remove();
+            }
         } else {
-            appendMessageBubble('msofi', `Workspace Error: Msofi cloud engines could not be reached. Details: ${err.message}`);
+            if (typingBubble) {
+                renderAssistantResponseBubble(typingBubble, `Workspace Error: Msofi cloud engines could not be reached. Details: ${err.message}`);
+            } else {
+                appendMessageBubble('msofi', `Workspace Error: Msofi cloud engines could not be reached. Details: ${err.message}`);
+            }
         }
+        return false;
+    } finally {
+        if (activeGenerationController === requestController) activeGenerationController = null;
+        const stopButton = document.getElementById('msofi-stop-generation-btn');
+        if (stopButton) stopButton.hidden = true;
+        submissionInFlight = false;
     }
 }
 
@@ -3411,12 +3804,14 @@ function setupMessagingSubmission() {
     const form = document.getElementById('chat-input-form');
     const input = document.getElementById('chat-text-input');
     const viewport = document.getElementById('messages-viewport');
+    const stopButton = document.getElementById('msofi-stop-generation-btn');
 
     if (!form || !input || !viewport) return;
     if (form.dataset.msofiSubmissionBound === 'true') return;
 
     form.dataset.msofiSubmissionBound = 'true';
     viewport.dataset.msofiViewportBound = 'true';
+    stopButton?.addEventListener('click', () => activeGenerationController?.abort());
 
     const autoResizeTextarea = () => {
         input.style.height = 'auto';
@@ -3444,7 +3839,7 @@ function setupMessagingSubmission() {
     input.addEventListener('keydown', (event) => {
         if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
-        if (!form.dataset.msofiSubmitting && (String(input.value || '').trim() || attachedFileInstance)) {
+        if (form.dataset.msofiSubmitting !== 'true' && (String(input.value || '').trim() || attachedFileInstance)) {
             form.requestSubmit();
         }
     });
@@ -3471,6 +3866,17 @@ function setupMessagingSubmission() {
         }
 
         const actionButton = target?.closest('[data-message-action]');
+        const codeCopyButton = target?.closest('[data-code-copy]');
+        if (codeCopyButton) {
+            const code = codeCopyButton.closest('.ai-code-block-container')?.querySelector('pre')?.textContent || '';
+            try {
+                await navigator.clipboard.writeText(code);
+                showFeedback({ title: 'Code copied to clipboard', body: '', tone: 'success' });
+            } catch (error) {
+                showFeedback({ title: 'Copy failed', body: error?.message || 'Clipboard access was blocked.', tone: 'error' });
+            }
+            return;
+        }
         if (!actionButton) return;
 
         const bubble = actionButton.closest('.ai-message-bubble');
@@ -3551,9 +3957,26 @@ function setupMessagingSubmission() {
                 promptBubble = promptBubble.previousElementSibling;
             }
             const promptText = promptBubble?.dataset.messageText || messageText || '';
-            if (!promptText) return;
+            const turnId = bubble?.dataset.persistedTurnId;
+            if (!promptText || !turnId) {
+                showFeedback({ title: 'Unable to regenerate', body: 'This response is not linked to a saved conversation turn.', tone: 'warning' });
+                return;
+            }
+            if (bubble.nextElementSibling) {
+                showFeedback({ title: 'Regeneration unavailable', body: 'Only the latest response can be regenerated without changing later conversation context.', tone: 'warning' });
+                return;
+            }
 
-            await performMsofiSubmission(promptText, document.getElementById('ai-mode-select').value);
+            const originalBubble = bubble;
+            originalBubble.remove();
+            const regenerated = await performMsofiSubmission(
+                promptText,
+                document.getElementById('ai-mode-select').value,
+                { suppressUserBubble: true, afterBubble: promptBubble, regenerateTurnId: turnId }
+            );
+            if (!regenerated && !originalBubble.isConnected && promptBubble.isConnected) {
+                promptBubble.insertAdjacentElement('afterend', originalBubble);
+            }
         }
     });
 

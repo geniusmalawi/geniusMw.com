@@ -53,7 +53,11 @@ const FILE_LIMITS = {
     marketplace_vid: { size: 250 * 1024 * 1024, mime: ['video/mp4'] },
     ai_pdf: { size: 50 * 1024 * 1024, mime: ['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'] },
     payment_proof: { size: 10 * 1024 * 1024, mime: ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'] },
-    chat_file: { size: 25 * 1024 * 1024, mime: [] } // Subject to standard blocklist only
+    chat_file: { size: 25 * 1024 * 1024, mime: [] }, // Subject to standard blocklist only
+    ai_chat_attachment: {
+        size: 20 * 1024 * 1024,
+        mime: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif']
+    }
 };
 
 /**
@@ -100,6 +104,19 @@ export function validateFile(file, uploadType) {
         if (!['jpg', 'jpeg', 'png', 'webp'].includes(extension) ||
             !['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(file.type)) {
             return { valid: false, error: 'Profile pictures must be JPG, JPEG, PNG, or WebP images.' };
+        }
+    }
+
+    if (uploadType === 'ai_chat_attachment') {
+        const supportedExtensions = {
+            'application/pdf': ['pdf'],
+            'image/jpeg': ['jpg', 'jpeg'],
+            'image/png': ['png'],
+            'image/webp': ['webp'],
+            'image/gif': ['gif']
+        };
+        if (!supportedExtensions[file.type]?.includes(extension)) {
+            return { valid: false, error: 'Chat attachments must be PDF, JPEG, PNG, WebP, or GIF files with a matching extension.' };
         }
     }
 

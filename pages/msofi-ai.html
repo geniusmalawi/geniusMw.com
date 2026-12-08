@@ -117,19 +117,19 @@
                 </section>
                 <section class="msofi-sidebar-group" aria-labelledby="sidebar-discover-label">
                     <h2 id="sidebar-discover-label" class="msofi-sidebar-group-label">Discover</h2>
-                    <button type="button" class="msofi-sidebar-link" data-sidebar-action="images" title="Images">
+                    <button type="button" class="msofi-sidebar-link" data-sidebar-action="images" title="Image analysis">
                         <span class="msofi-sidebar-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"></rect><circle cx="8.5" cy="9" r="1.5"></circle><path d="m4 18 5-5 3.5 3 3-3L20 17"></path></svg></span><span class="msofi-sidebar-link-label">Images</span>
                     </button>
                     <button type="button" class="msofi-sidebar-link" data-sidebar-action="library" title="Library">
                         <span class="msofi-sidebar-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5z"></path><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H20M8 7h8M8 10h8"></path></svg></span><span class="msofi-sidebar-link-label">Library</span>
                     </button>
-                    <button type="button" class="msofi-sidebar-link" data-sidebar-action="plugins" title="Plugins">
+                    <button type="button" class="msofi-sidebar-link" data-sidebar-action="plugins" title="Plugins are not connected to the current AI service" aria-disabled="true" disabled>
                         <span class="msofi-sidebar-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 4a2 2 0 0 1 4 0v3h3a2 2 0 0 1 0 4h-3v3h3a2 2 0 0 1 0 4h-3v2H5v-6H3a2 2 0 0 1 0-4h2V7h4z"></path></svg></span><span class="msofi-sidebar-link-label">Plugins</span>
                     </button>
                 </section>
                 <section class="msofi-sidebar-group" aria-labelledby="sidebar-workspace-label">
                     <h2 id="sidebar-workspace-label" class="msofi-sidebar-group-label">Workspace</h2>
-                    <button type="button" class="msofi-sidebar-link" data-sidebar-action="projects" title="Projects">
+                    <button type="button" class="msofi-sidebar-link" data-sidebar-action="projects" title="Project storage is not available in the current backend" aria-disabled="true" disabled>
                         <span class="msofi-sidebar-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"></path></svg></span><span class="msofi-sidebar-link-label">Projects</span>
                     </button>
                     <button type="button" class="msofi-sidebar-link" data-sidebar-action="codex" title="Coding assistant">
@@ -217,9 +217,14 @@
                 </div>
             </div>
 
+            <button type="button" id="msofi-scroll-to-bottom-btn" class="msofi-scroll-to-bottom-btn" aria-label="Scroll to latest message" title="Scroll to latest message" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-6-6 6 6 6-6"></path></svg>
+            </button>
+
             <!-- File Upload & Typing Toolbar Panel -->
             <div class="msofi-composer-panel">
                 <div id="attachment-preview-box" class="msofi-attachment-preview" hidden>
+                    <img id="attachment-preview-image" class="msofi-attachment-preview-image" alt="" hidden>
                     <span id="attachment-name">document.pdf</span>
                     <button id="cancel-attachment-btn" type="button" aria-label="Remove attached file">Remove</button>
                 </div>
@@ -229,7 +234,7 @@
                         <button type="button" id="attachment-menu-trigger" class="msofi-composer-icon-button" aria-label="Add an attachment" title="Add an attachment" aria-haspopup="menu" aria-expanded="false" aria-controls="msofi-attachment-menu">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
                         </button>
-                        <input type="file" id="ai-file-uploader" hidden>
+                        <input type="file" id="ai-file-uploader" accept="application/pdf,image/jpeg,image/png,image/webp,image/gif" hidden>
 
                         <textarea id="chat-text-input" class="msofi-chat-textarea" rows="1" placeholder="Message Msofi AI" autocomplete="off" spellcheck="true" aria-label="Message Msofi AI"></textarea>
 
@@ -245,7 +250,7 @@
                                     <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="coding">Coding assistant</button>
                                     <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="writer">Document writer</button>
                                     <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="pdf">PDF summarizer</button>
-                                    <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="image">Image mode</button>
+                                    <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="image">Image analysis</button>
                                     <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="translation">Translation</button>
                                     <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="business">Business assistant</button>
                                     <button type="button" role="menuitemradio" aria-checked="false" data-ai-mode="agriculture">Agriculture assistant</button>
@@ -259,7 +264,7 @@
                                 <option value="coding">Coding Assistant</option>
                                 <option value="writer">Document Writer</option>
                                 <option value="pdf">PDF Summarizer</option>
-                                <option value="image">Image Generation</option>
+                                <option value="image">Image analysis</option>
                                 <option value="translation">Translation</option>
                                 <option value="business">Business Assistant</option>
                                 <option value="agriculture">Agriculture Assistant</option>
@@ -270,6 +275,9 @@
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3Zm-5 1.5V16a5 5 0 0 0 10 0v-0.5a1 1 0 1 1 2 0V16a7 7 0 0 1-6 6.93A7 7 0 0 1 5 16v-0.5a1 1 0 1 1 2 0Z" />
                                 </svg>
+                            </button>
+                            <button type="button" id="msofi-stop-generation-btn" class="msofi-composer-icon-button msofi-stop-generation-btn" aria-label="Stop generating response" title="Stop generating response" hidden>
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
                             </button>
                             <button type="submit" class="msofi-composer-send-btn" data-action="send" aria-label="Send message" title="Send message" disabled>
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
