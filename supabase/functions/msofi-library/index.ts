@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { embedTexts, toVectorLiteral } from "../_shared/library_embeddings.ts";
+import { cleanQuery, extractBookSearchTerms } from "../_shared/msofi-search-terms.mjs";
 
 const VECTOR_DIMENSIONS = 768;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -62,6 +63,18 @@ type LibraryDocument = {
   source_modified_at: string | null;
   source_checksum: string | null;
 };
+
+class LibraryServiceError extends Error {
+  category: string;
+  status: number;
+
+  constructor(message: string, category: string, status: number) {
+    super(message);
+    this.name = "LibraryServiceError";
+    this.category = category;
+    this.status = status;
+  }
+}
 
 const ALLOWED_CORS_REQUEST_HEADERS = new Set([
   "authorization",
@@ -918,13 +931,176 @@ async function embedQuery(query: string) {
   return embedding;
 }
 
-async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedUser) {
-  const query = String(body.query || body.message || "").trim().slice(0, 1000);
-  if (!query) throw new Error("Enter a topic or question to search the indexed library.");
+function getLibrarySearchValues(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => cleanQuery(entry))
+    .filter(Boolean)
+    .slice(0, 12);
+}
+
+function mapLibraryBook(row: Record<string, unknown>, fromContentIndex = false) {
+  const documentId = String(row.document_id || row.id || "");
+  const mimeType = String(row.mime_type || "");
+  const supportedMimeTypes = new Set([
+    "application/pdf",
+    "text/plain",
+    "text/markdown",
+    "application/vnd.google-apps.document",
+    "application/vnd.google-apps.presentation",
+    "application/vnd.google-apps.spreadsheet",
+  ]);
+  return {
+    id: documentId,
+    document_id: documentId,
+    source_book_id: row.source_book_id || null,
+    title: row.title || "",
+    description: row.description || "",
+    subject: row.subject || "",
+    level: row.level || "",
+    category: row.category || "Library",
+    author: row.author || "",
+    cover_url: safeCatalogUrl(row.cover_url),
+    publisher: row.publisher || "",
+    publication_year: row.publication_year || null,
+    license: row.license || "",
+    source_url: safeCatalogUrl(row.source_url),
+    file_name: row.file_name || "",
+    file_size: row.file_size == null ? null : Number(row.file_size),
+    mime_type: mimeType,
+    file_format: mimeType.replace("application/vnd.google-apps.", "Google ").replace("application/", "").replace("text/", "").toUpperCase(),
+    downloadable: supportedMimeTypes.has(mimeType),
+    preview_available: supportedMimeTypes.has(mimeType),
+    ...(fromContentIndex ? {
+      page_number: row.page_number,
+      section_number: row.section_number,
+      excerpt: row.excerpt,
+    } : {}),
+    relevance: Number(row.relevance) || 0,
+    source: "MEBV Library document",
+  };
+}
+
+function isMissingLibraryIndexError(message: string) {
+  return /search_msofi_library|library_documents|library_document_chunks|library_index_jobs|schema cache|does not exist|not found/i.test(message);
+}
+
+function rankMetadataBook(book: Record<string, unknown>, searchValues: string[], author: string) {
+  const title = String(book.title || "").toLowerCase();
+  const authorText = String(book.author || "").toLowerCase();
+  if (author && authorText.includes(author.toLowerCase())) return 1000;
+  const searchableMetadata = [
+    book.subject,
+    book.category,
+    book.description,
+    book.publisher,
+  ].join(" ").toLowerCase();
+  return searchValues.reduce((bestScore, value, index) => {
+    const candidate = value.toLowerCase();
+    const candidateScore = title === candidate ? 1.1 - index * 0.001
+      : title.includes(candidate) ? 0.95 - index * 0.001
+        : authorText.includes(candidate) ? 0.9 - index * 0.001
+          : String(book.subject || "").toLowerCase().includes(candidate) ? 0.8 - index * 0.001
+            : searchableMetadata.includes(candidate) ? 0.65 - index * 0.001
+              : 0.5 - index * 0.001;
+    return Math.max(bestScore, candidateScore);
+  }, 0);
+}
+
+async function searchMetadataBooks(searchValues: string[], author: string) {
+  const values = [...new Set([author, ...searchValues]
+    .map((value) => cleanQuery(value).replace(/['%_*]/g, ""))
+    .filter((value) => value.length >= 2))].slice(0, 10);
+  if (!values.length) return [];
+
+  const fields = ["title", "author", "subject", "category", "description", "publisher"];
+  const filters = values.flatMap((value) =>
+    fields.map((field) => `${field}.ilike.%${value}%`)
+  );
+  const { data, error } = await getServiceClient()
+    .from("library_documents")
+    .select("id, source_book_id, title, description, subject, level, category, author, cover_url, publisher, publication_year, license, source_url, file_name, file_size, mime_type")
+    .eq("visibility", "public")
+    .eq("status", "indexed")
+    .or(filters.join(","))
+    .limit(50);
+  if (error) {
+    const missingIndex = isMissingLibraryIndexError(error.message);
+    throw new LibraryServiceError(
+      `Library metadata search failed: ${error.message}`,
+      missingIndex ? "missing_index" : "database",
+      missingIndex ? 503 : 502,
+    );
+  }
+  return (data || []) as Array<Record<string, unknown>>;
+}
+
+async function getIndexDiagnostics() {
+  const client = getServiceClient();
+  const [publicDocs, queuedJobs, failedJobs, syncJob] = await Promise.all([
+    client.from("library_documents").select("id", { count: "exact", head: true }).eq("visibility", "public"),
+    client.from("library_index_jobs").select("id", { count: "exact", head: true })
+      .in("status", ["queued", "processing"]),
+    client.from("library_index_jobs").select("id", { count: "exact", head: true })
+      .eq("status", "failed"),
+    client.from("library_index_jobs").select("id, status, error_message")
+      .eq("job_type", "sync_catalog").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  const failure = publicDocs.error || queuedJobs.error || failedJobs.error || syncJob.error;
+  if (failure) {
+    const missingIndex = isMissingLibraryIndexError(failure.message);
+    throw new LibraryServiceError(
+      `Unable to inspect library index state: ${failure.message}`,
+      missingIndex ? "missing_index" : "database",
+      missingIndex ? 503 : 502,
+    );
+  }
+  return {
+    publicDocuments: publicDocs.count || 0,
+    queuedJobs: queuedJobs.count || 0,
+    failedJobs: failedJobs.count || 0,
+    latestSync: syncJob.data || null,
+  };
+}
+
+async function startInitialCatalogSyncIfNeeded(diagnostics: Awaited<ReturnType<typeof getIndexDiagnostics>>) {
+  if (diagnostics.publicDocuments > 0 || diagnostics.queuedJobs > 0) return false;
+  if (diagnostics.latestSync) return false;
+
+  console.info(JSON.stringify({
+    event: "msofi_library_initial_catalog_sync_started",
+    reason: "public_library_index_empty",
+  }));
+  await enqueueCatalogSync();
+  return true;
+}
+
+async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedUser, requestId: string) {
+  const originalQuery = String(body.original_query || body.message || body.query || "").trim().slice(0, 1000);
+  const terms = extractBookSearchTerms(originalQuery);
+  const suppliedQuery = cleanQuery(String(body.query || ""));
+  const query = terms.query || suppliedQuery;
+  if (!query) throw new LibraryServiceError("Enter a topic or question to search the indexed library.", "invalid_request", 400);
+  const searchValues = [...new Set([
+    query,
+    suppliedQuery,
+    ...terms.alternateQueries,
+    ...getLibrarySearchValues(body.alternate_queries),
+  ].map(cleanQuery).filter(Boolean))].slice(0, 12);
+  const author = cleanQuery(String(body.author || terms.author || ""));
+  console.info(JSON.stringify({
+    event: "msofi_library_search_terms_extracted",
+    request_id: requestId,
+    original_query: originalQuery,
+    query,
+    alternate_queries: searchValues.slice(1),
+    author: author || null,
+  }));
   const documentId = body.document_id == null ? "" : String(body.document_id);
   if (documentId) {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(documentId)) {
-      throw new Error("A valid document identifier is required.");
+      throw new LibraryServiceError("A valid document identifier is required.", "invalid_request", 400);
     }
     const { data: document, error: documentError } = await getServiceClient()
       .from("library_documents")
@@ -948,60 +1124,117 @@ async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedU
   const { data, error } = await getServiceClient().rpc("search_msofi_library", {
     p_query: query,
     p_embedding: embedding ? toVectorLiteral(embedding) : null,
-    p_subject: String(body.subject || "").slice(0, 160) || null,
+    p_subject: null,
     p_level: String(body.level || "").slice(0, 100) || null,
     p_document_id: documentId || null,
     p_limit: 5,
   });
-  if (error) throw new Error(`Library search failed: ${error.message}`);
-  const supportedMimeTypes = new Set([
-    "application/pdf",
-    "text/plain",
-    "text/markdown",
-    "application/vnd.google-apps.document",
-    "application/vnd.google-apps.presentation",
-    "application/vnd.google-apps.spreadsheet",
-  ]);
-  const previewMimeTypes = new Set([
-    "application/pdf",
-    "text/plain",
-    "text/markdown",
-    "application/vnd.google-apps.document",
-    "application/vnd.google-apps.presentation",
-    "application/vnd.google-apps.spreadsheet",
-  ]);
+  let contentIndexIssue: string | null = null;
+  if (error) {
+    const message = `Library content search failed: ${error.message}`;
+    const missingIndex = isMissingLibraryIndexError(error.message);
+    if (!missingIndex) throw new LibraryServiceError(message, "database", 502);
+    contentIndexIssue = message;
+  }
+
+  const contentRows = (data || []) as Array<Record<string, unknown>>;
+  const sourceBookIds = new Map<string, unknown>();
+  const contentDocumentIds = contentRows
+    .map((row) => String(row.document_id || row.id || ""))
+    .filter(Boolean);
+  if (contentDocumentIds.length) {
+    const { data: sourceRecords, error: sourceRecordsError } = await getServiceClient()
+      .from("library_documents")
+      .select("id, source_book_id")
+      .in("id", contentDocumentIds);
+    if (sourceRecordsError) {
+      throw new LibraryServiceError(`Unable to map content matches to source books: ${sourceRecordsError.message}`, "database", 502);
+    }
+    for (const record of sourceRecords || []) {
+      sourceBookIds.set(String(record.id), record.source_book_id);
+    }
+  }
+  const contentResults = contentRows.map((row) => {
+    const result = mapLibraryBook(row, true);
+    return {
+      ...result,
+      source_book_id: sourceBookIds.get(String(result.document_id)) || null,
+    };
+  });
+  const metadataRows = await searchMetadataBooks(searchValues, author);
+  const metadataResults = metadataRows.map((row) => ({
+    ...mapLibraryBook(row),
+    relevance: rankMetadataBook(row, searchValues, author),
+  }));
+  if (contentIndexIssue && !metadataResults.length) {
+    throw new LibraryServiceError(contentIndexIssue, "missing_index", 503);
+  }
+  const byDocumentId = new Map<string, Record<string, unknown>>();
+  for (const result of [...contentResults, ...metadataResults]) {
+    const documentKey = String(result.document_id || "");
+    if (!documentKey) continue;
+    const existing = byDocumentId.get(documentKey);
+    byDocumentId.set(documentKey, existing
+      ? { ...existing, ...result, excerpt: result.excerpt || existing.excerpt, relevance: Math.max(Number(existing.relevance) || 0, Number(result.relevance) || 0) }
+      : result);
+  }
+  const results = [...byDocumentId.values()]
+    .sort((left, right) => (Number(right.relevance) || 0) - (Number(left.relevance) || 0))
+    .slice(0, 5);
+  const diagnostics = {
+    layers: [
+      ...(contentIndexIssue
+        ? ["content_index_missing"]
+        : contentResults.length
+          ? ["semantic_and_full_text"]
+          : ["semantic_and_full_text_no_matches"]),
+      ...(metadataResults.length ? ["metadata"] : ["metadata_no_matches"]),
+    ],
+    indexed_content_matches: contentResults.length,
+    metadata_matches: metadataResults.length,
+  };
+  let searchState = "complete";
+  if (!results.length) {
+    const indexState = await getIndexDiagnostics();
+    const syncStarted = await startInitialCatalogSyncIfNeeded(indexState);
+    if (syncStarted || indexState.queuedJobs > 0) {
+      searchState = "indexing";
+      diagnostics.layers.push(syncStarted ? "catalog_sync_started" : "catalog_indexing_in_progress");
+    } else if (indexState.latestSync?.status === "failed" || indexState.failedJobs > 0) {
+      throw new LibraryServiceError(
+        indexState.latestSync?.status === "failed"
+          ? `Catalog indexing failed: ${indexState.latestSync.error_message || "No details were recorded."}`
+          : "Library documents are present, but indexing jobs have failed. Check the Msofi library indexing status.",
+        "indexing",
+        502,
+      );
+    } else {
+      searchState = indexState.publicDocuments === 0 && indexState.latestSync
+        ? "empty_catalog"
+        : indexState.publicDocuments > 0
+          ? "indexing"
+          : "no_matches";
+      diagnostics.layers.push(indexState.latestSync ? "catalog_sync_completed" : "no_indexed_catalog_records");
+    }
+  }
+
   return {
     success: true,
-    source: "indexed_document_content",
+    source: contentResults.length && metadataResults.length
+      ? "indexed_document_content+metadata"
+      : contentResults.length
+        ? "indexed_document_content"
+        : metadataResults.length
+          ? "library_metadata"
+          : "indexed_document_content+metadata",
     query,
-    results: (data || []).map((row: Record<string, unknown>) => ({
-      id: row.document_id,
-      document_id: row.document_id,
-      title: row.title,
-      description: row.description,
-      subject: row.subject,
-      level: row.level,
-      category: row.category,
-      author: row.author || "",
-      cover_url: safeCatalogUrl(row.cover_url),
-      publisher: row.publisher || "",
-      publication_year: row.publication_year || null,
-      license: row.license || "",
-      source_url: safeCatalogUrl(row.source_url),
-      file_name: row.file_name || "",
-      file_size: row.file_size == null ? null : Number(row.file_size),
-      mime_type: row.mime_type || "",
-      file_format: String(row.mime_type || "").replace("application/vnd.google-apps.", "Google ").replace("application/", "").replace("text/", "").toUpperCase(),
-      downloadable: supportedMimeTypes.has(String(row.mime_type || "")),
-      preview_available: previewMimeTypes.has(String(row.mime_type || "")),
-      page_number: row.page_number,
-      section_number: row.section_number,
-      excerpt: row.excerpt,
-      relevance: row.relevance,
-      source: "MEBV Library document",
-    })),
-    count: (data || []).length,
-    ...(embeddingWarning ? { warning: `Semantic matching was unavailable; results use text matching. ${embeddingWarning}` } : {}),
+    original_query: originalQuery,
+    search_state: searchState,
+    diagnostics,
+    results,
+    count: results.length,
+    ...(contentIndexIssue ? { warning: "The content search index is unavailable; results were found through library metadata." } : {}),
+    ...(embeddingWarning && !contentIndexIssue ? { warning: `Semantic matching was unavailable; results use text matching. ${embeddingWarning}` } : {}),
   };
 }
 
@@ -1348,10 +1581,12 @@ Deno.serve(async (req) => {
     if (action !== "search") {
       return finish(jsonResponse({ success: false, error: "Unsupported library action.", category: "invalid_request" }, 400, origin, requestId));
     }
-    return finish(jsonResponse(await searchLibrary(body, user), 200, origin, requestId));
+    return finish(jsonResponse(await searchLibrary(body, user, requestId), 200, origin, requestId));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const category = /configuration error|not configured|configuration is unavailable|configuration is incomplete|configuration must|required for authentication|SUPABASE_URL|MEBV_SUPABASE|GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON|GEMINI_API_KEY/i.test(message)
+    const category = error instanceof LibraryServiceError
+      ? error.category
+      : /configuration error|not configured|configuration is unavailable|configuration is incomplete|configuration must|required for authentication|SUPABASE_URL|MEBV_SUPABASE|GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON|GEMINI_API_KEY/i.test(message)
       ? "configuration"
       : /super admin|permission to access/i.test(message)
         ? "permission"
@@ -1364,14 +1599,14 @@ Deno.serve(async (req) => {
               : /valid .*identifier|enter a topic|unsupported library action|not available|not found|not supported|too many pages|limited to/i.test(message)
                 ? "invalid_request"
                 : "internal";
-    const status = category === "configuration" ? 503
+    const status = error instanceof LibraryServiceError ? error.status : category === "configuration" ? 503
       : category === "authentication" ? 401
         : category === "permission" ? 403
           : category === "invalid_request" ? 400
             : category === "database" || category === "google_drive" ? 502
               : 500;
     console.error(JSON.stringify({
-      event: category === "database" ? "msofi_library_database_failed"
+      event: category === "database" || category === "missing_index" ? "msofi_library_database_failed"
         : category === "google_drive" ? "msofi_library_drive_failed"
           : "msofi_library_request_failed",
       request_id: requestId,

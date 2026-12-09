@@ -8,7 +8,7 @@
 // =====================================================================
 
 import { supabase, authAPI, storageAPI, validateFile, subscribeToProfileUpdates } from './supabase.js';
-import { detectLibraryIntent, detectSupplementaryBookIntent, searchMebvLibrary, escapeHtml } from './msofi-gateway.js';
+import { detectLibraryIntent, detectSupplementaryBookIntent, searchMebvLibrary, escapeHtml } from './msofi-gateway.js?v=2026.12.10';
 import { ENV } from './env.js';
 
 const DEBUG = false;
@@ -532,26 +532,31 @@ function getBookRecommendationsFromConversation() {
 }
 
 function getLibrarySearchStateFromConversation() {
+    let recentResults = null;
     for (let turnIndex = persistedConversationTurns.length - 1; turnIndex >= 0; turnIndex -= 1) {
         const turn = persistedConversationTurns[turnIndex];
+        const prompt = String(turn?.prompt || '').trim();
+        const intent = detectLibraryIntent(prompt);
         const template = document.createElement('template');
         template.innerHTML = String(turn?.response || '');
         const cards = Array.from(template.content.querySelectorAll('[data-library-recommendation-id]'));
-        if (!cards.length) continue;
-        const results = cards.map((card) => ({
-            id: card.getAttribute('data-library-recommendation-id') || '',
-            document_id: card.getAttribute('data-library-recommendation-id') || '',
-            title: card.getAttribute('data-library-recommendation-title') || ''
-        })).filter((book) => book.id);
-        if (!results.length) continue;
-        const prompt = String(turn?.prompt || '').trim();
-        const intro = template.content.querySelector('.msofi-library-results-intro')?.textContent || '';
-        return {
-            results,
-            query: prompt || intro || 'your search'
-        };
+        if (cards.length && !recentResults) {
+            const results = cards.map((card) => ({
+                id: card.getAttribute('data-library-recommendation-id') || '',
+                document_id: card.getAttribute('data-library-recommendation-id') || '',
+                title: card.getAttribute('data-library-recommendation-title') || ''
+            })).filter((book) => book.id);
+            if (results.length) recentResults = results;
+        }
+        if (intent.isLibraryRequest && intent.query) {
+            return {
+                results: recentResults || [],
+                query: intent.query,
+                originalQuery: prompt
+            };
+        }
     }
-    return { results: [], query: '' };
+    return { results: recentResults || [], query: '', originalQuery: '' };
 }
 
 function buildProfilePayload(payload = {}, existingProfile = userProfile || {}, authUser = currentUser) {
@@ -4167,20 +4172,28 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
             const state = pendingLibraryResults?.length
                 ? { results: pendingLibraryResults, query: pendingLibraryQuery || 'your previous search' }
                 : getLibrarySearchStateFromConversation();
-            if (state.results.length) {
-                const searchResult = pendingLibraryQuery
-                    ? await searchMebvLibrary(pendingLibraryQuery)
-                    : null;
-                if (searchResult?.ok && searchResult.results?.length) {
-                    pendingLibraryResults = searchResult.results;
-                    pendingLibraryQuery = searchResult.query;
-                    responseText = buildLibrarySelectionListHtml(searchResult.results, searchResult.query, searchResult.warning);
-                } else {
-                    responseText = buildLibrarySelectionListHtml(state.results, state.query);
-                }
+            const stateQuery = pendingLibraryQuery || state.query;
+            const searchResult = stateQuery
+                ? await searchMebvLibrary(stateQuery, { originalQuery: state.originalQuery || stateQuery })
+                : null;
+            if (searchResult?.ok && searchResult.results?.length) {
+                pendingLibraryResults = searchResult.results;
+                pendingLibraryQuery = searchResult.query;
+                responseText = buildLibrarySelectionListHtml(searchResult.results, searchResult.query, searchResult.warning);
+                responseAllowsLibraryActions = true;
+            } else if (state.results.length) {
+                responseText = buildLibrarySelectionListHtml(state.results, state.query);
+                responseAllowsLibraryActions = true;
+            } else if (searchResult?.ok && searchResult.searchState === 'indexing') {
+                pendingLibraryQuery = searchResult.query;
+                responseText = 'The library catalog is still being indexed. Ask “List them” again shortly to search the connected catalog.';
                 responseAllowsLibraryActions = true;
             } else {
-                responseText = 'I don’t have a recent book search in this conversation. Ask me to find a book on a topic, such as “Find biology textbooks.”';
+                responseText = searchResult?.ok
+                    ? 'I couldn’t find matching records in the current library index. Try another subject, title or author.'
+                    : searchResult
+                        ? 'The book library could not be searched right now. Please try again shortly.'
+                        : 'I don’t have a recent book search in this conversation. Ask me to find a book on a topic, such as “Find biology textbooks.”';
                 responseAllowsLibraryActions = true;
             }
         } else if (selectedDocumentId && (options.libraryDocumentId || selectedRecommendation || isBookActionRequest(messageText))) {
@@ -4225,7 +4238,10 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
             const searchResult = await searchMebvLibrary(libraryIntent.query, {
                 category: libraryIntent.category,
                 subject: libraryIntent.subject,
-                level: libraryIntent.level
+                level: libraryIntent.level,
+                alternateQueries: libraryIntent.alternateQueries,
+                originalQuery: messageText,
+                author: libraryIntent.author
             });
 
             if (searchResult.ok && searchResult.results?.length) {
@@ -4252,8 +4268,10 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
                 }
             } else if (searchResult.ok) {
                 pendingLibraryResults = null;
-                pendingLibraryQuery = null;
-                responseText = 'I couldn’t find a matching book in our library. Try another title, author or subject.';
+                pendingLibraryQuery = libraryIntent.query;
+                responseText = searchResult.searchState === 'indexing'
+                    ? 'The library catalog is being indexed from its connected source. Please ask “List them” again shortly to see verified records.'
+                    : 'I couldn’t find a matching book in our library. Try another title, author or subject.';
             } else {
                 responseText = 'The book library is temporarily unavailable. Please try again shortly.';
             }

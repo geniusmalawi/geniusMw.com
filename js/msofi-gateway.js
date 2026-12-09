@@ -1,4 +1,5 @@
 import { supabase } from './supabase.js';
+import { extractBookSearchTerms } from '../supabase/functions/_shared/msofi-search-terms.mjs';
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -7,15 +8,6 @@ function escapeHtml(value) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
-}
-
-function buildSearchQuery(message) {
-    return String(message || '')
-        .replace(/\b(?:please|can you|could you|i want|i need|find|search|show|give|download|book|books|textbook|textbooks|number|for me|about)\b/gi, ' ')
-        .replace(/\b\d+(?:st|nd|rd|th)?\b/gi, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        || 'books';
 }
 
 function detectSupplementaryBookIntent(message) {
@@ -62,21 +54,27 @@ function detectLibraryIntent(message) {
     const level = levelMatch ? levelMatch[0].replace(/\s+/g, ' ').trim() : '';
     const subjects = [
         'business studies', 'computer science', 'computer studies', 'social studies',
+        'agricultural economics', 'agricultural science', 'human anatomy',
         'biology', 'chemistry', 'physics', 'mathematics', 'maths',
         'english', 'agriculture', 'geography', 'history', 'nursing'
     ];
     const subject = subjects.find((candidate) => new RegExp(`\\b${candidate.replace(/\s+/g, '\\s+')}\\b`, 'i').test(text)) || '';
+    const searchTerms = extractBookSearchTerms(message);
     return {
         isLibraryRequest: true,
         category,
         subject,
         level,
-        query: buildSearchQuery(message)
+        query: searchTerms.query,
+        alternateQueries: searchTerms.alternateQueries,
+        originalQuery: searchTerms.originalQuery,
+        author: searchTerms.author
     };
 }
 
 async function searchMebvLibrary(query, context = {}) {
-    const normalizedQuery = buildSearchQuery(query || context.query || '');
+    const terms = extractBookSearchTerms(context.originalQuery || query || context.query || '');
+    const normalizedQuery = terms.query;
     if (!normalizedQuery) {
         return { ok: false, results: [], error: 'Enter a topic or question to search the indexed library.' };
     }
@@ -86,8 +84,11 @@ async function searchMebvLibrary(query, context = {}) {
             body: {
                 action: 'search',
                 query: normalizedQuery,
+                original_query: terms.originalQuery,
+                alternate_queries: [...new Set([...terms.alternateQueries, ...(context.alternateQueries || [])])],
+                author: context.author || terms.author || '',
                 category: context.category || 'library',
-                subject: context.subject || '',
+                subject: context.subject || terms.subject || '',
                 level: context.level || ''
             }
         });
@@ -102,6 +103,8 @@ async function searchMebvLibrary(query, context = {}) {
             ok: true,
             results: data.results,
             query: normalizedQuery,
+            searchState: data.search_state || 'complete',
+            diagnostics: data.diagnostics || null,
             source: data.source || 'indexed_document_content',
             warning: data.warning
                 ? 'Results use text matching because semantic ranking is temporarily unavailable.'
@@ -120,6 +123,7 @@ async function searchMebvLibrary(query, context = {}) {
 export {
     detectLibraryIntent,
     detectSupplementaryBookIntent,
+    extractBookSearchTerms,
     searchMebvLibrary,
     escapeHtml
 };
@@ -127,6 +131,7 @@ export {
 export default {
     detectLibraryIntent,
     detectSupplementaryBookIntent,
+    extractBookSearchTerms,
     searchMebvLibrary,
     escapeHtml
 };
