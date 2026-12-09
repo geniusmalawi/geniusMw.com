@@ -365,6 +365,69 @@ async function handleIndexedDocumentAction(documentId, suggestedName = '', actio
         return;
     }
 
+    async function renderAutomaticInlineBookPreview(documentId, documentTitle, mimeType = '') {
+        if (!documentId) return false;
+        try {
+            const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+            if (sessionError) throw sessionError;
+            const accessToken = sessionData?.session?.access_token;
+            if (!accessToken) throw new Error('Your session has expired. Sign in again to continue.');
+
+            const response = await fetch(`${ENV.SUPABASE_URL.replace(/\/$/, '')}/functions/v1/msofi-library`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    apikey: ENV.SUPABASE_ANON_KEY,
+                    Authorization: `Bearer ${accessToken}`,
+                    Accept: '*/*'
+                },
+                body: JSON.stringify({
+                    action: 'document',
+                    document_id: documentId,
+                    download: false
+                })
+            });
+            if (!response.ok) {
+                const payload = await response.json().catch(() => null);
+                throw new Error(payload?.error || `The preview request returned HTTP ${response.status}.`);
+            }
+
+            const data = await response.blob();
+            const previewType = data.type || mimeType || 'application/octet-stream';
+            if (previewType !== 'application/pdf') {
+                return false;
+            }
+
+            const container = document.querySelector(
+                `[data-library-inline-preview="${String(documentId).replace(/["\\\\]/g, '\\\\$&')}"]`
+            );
+            if (!container) return false;
+
+            const previewUrl = URL.createObjectURL(data);
+            container.innerHTML = `
+                <div class="msofi-inline-preview-heading">
+                    <strong>PDF preview</strong>
+                    <button type="button" data-inline-preview-download="${escapeHtml(documentId)}" data-inline-preview-name="${escapeHtml(documentTitle)}">Download book</button>
+                </div>
+                <iframe class="msofi-inline-pdf-viewer"
+                    src="${previewUrl}#page=1&zoom=100"
+                    title="Preview of ${escapeHtml(documentTitle)}"
+                    loading="eager"></iframe>
+            `;
+            container.dataset.previewObjectUrl = previewUrl;
+            return true;
+        } catch (error) {
+            console.error('Automatic Msofi book preview failed:', error?.message || error);
+            const container = document.querySelector(
+                `[data-library-inline-preview="${String(documentId).replace(/["\\\\]/g, '\\\\$&')}"]`
+            );
+            if (container) {
+                container.innerHTML = '<div class="msofi-book-preview-unavailable">The PDF preview is currently unavailable. The download button remains available below.</div>';
+            }
+            return false;
+        }
+    }
+
     const actionKey = `${documentId}:${action}`;
     if (activeLibraryActions.has(actionKey)) return;
     activeLibraryActions.add(actionKey);
@@ -3234,6 +3297,9 @@ function buildLibrarySelectionListHtml(results, query, warning = '') {
                     ${buildBookActions(item, title, fileName)}
                     ${sourceLink}
                 </div>
+                ${item?.preview_available
+                    ? `<div class="msofi-inline-book-preview" data-library-inline-preview="${documentId}" aria-live="polite"></div>`
+                    : ''}
             </article>
         `;
     }).join('');
@@ -3281,6 +3347,9 @@ function buildLibrarySelectionResultHtml(item, isRecommendation = false) {
                 ${buildBookActions(item, title, fileName)}
                 ${sourceLink}
             </div>
+            ${item?.preview_available
+                ? `<div class="msofi-inline-book-preview" data-library-inline-preview="${documentId}" aria-live="polite"><div class="msofi-book-preview-loading">Loading PDF preview…</div></div>`
+                : '<div class="msofi-book-preview-unavailable">Preview is unavailable for this book format.</div>'}
         </article>
     `;
 }
@@ -3288,6 +3357,13 @@ function buildLibrarySelectionResultHtml(item, isRecommendation = false) {
 function getLibrarySelectionIndex(messageText, results) {
     if (!Array.isArray(results) || !results.length) return -1;
     const text = String(messageText || '').trim().toLowerCase();
+    if (/\b(?:next|show me the next|list the next)\b/i.test(text)) {
+        const activeIndex = results.findIndex((item) =>
+            String(item?.document_id || item?.id || '') === activeLibraryDocumentId
+        );
+        const nextIndex = activeIndex >= 0 ? (activeIndex + 1) % results.length : 0;
+        return nextIndex;
+    }
     const numberMatch = text.match(/^\s*(?:(?:please|i want|show|preview|download|open|read|the)\s+)*(?:(?:book|option|result|number|no\.?)\s*#?\s*)?(\d{1,2})(?:\s*(?:st|nd|rd|th))?(?:\s*(?:book|please|for me|to preview|to download))?[.!?]*\s*$/i)
         || text.match(/\b(?:book|option|result|number|no\.?)\s*#?\s*(\d{1,2})\b/i);
     if (numberMatch) {
@@ -3353,7 +3429,7 @@ function sanitizeAssistantMarkup(markup, allowLibraryActions = false) {
     const allowedTags = new Set([
         'A', 'B', 'BLOCKQUOTE', 'BR', 'BUTTON', 'CODE', 'DIV', 'EM', 'H1', 'H2', 'H3',
         'H4', 'H5', 'H6', 'I', 'LI', 'OL', 'P', 'PRE', 'SMALL', 'SPAN', 'STRONG',
-        'TABLE', 'TBODY', 'TD', 'TH', 'THEAD', 'TR', 'UL'
+        'TABLE', 'TBODY', 'TD', 'TH', 'THEAD', 'TR', 'UL', 'IFRAME'
     ]);
     const allowedAttributes = new Set(['class', 'href', 'target', 'rel', 'type', 'role', 'aria-label']);
     if (allowLibraryActions) {
@@ -3374,14 +3450,18 @@ function sanitizeAssistantMarkup(markup, allowLibraryActions = false) {
             'alt',
             'loading',
             'disabled',
-            'title'
+            'title',
+            'data-library-inline-preview',
+            'data-inline-preview-download',
+            'data-inline-preview-name',
+            'aria-live'
         ]
             .forEach((attribute) => allowedAttributes.add(attribute));
     }
 
     template.content.querySelectorAll('*').forEach((element) => {
         if (!allowedTags.has(element.tagName)) {
-            if (['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'SVG', 'MATH'].includes(element.tagName)) {
+            if (['SCRIPT', 'STYLE', 'OBJECT', 'SVG', 'MATH'].includes(element.tagName)) {
                 element.remove();
             } else {
                 element.replaceWith(...Array.from(element.childNodes));
@@ -4053,6 +4133,7 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
     let typingBubble = null;
     let responseText = '';
     let responseAllowsLibraryActions = false;
+    let automaticPreviewBook = null;
     let requestController = null;
 
     try {
@@ -4076,7 +4157,7 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
         const selectionRequest = isLibrarySelectionRequest(messageText, bookRecommendations.length > 0);
         const listPreviousResults = /\b(?:list|show|repeat|display)\s+(?:them|the (?:books?|results?|recommendations?)|my (?:books?|results?))\b/i.test(messageText)
             || /^\s*(?:list|show)\s+(?:them|results)\s*[.!?]*$/i.test(messageText);
-        const refersToSelectedBook = /\b(?:this|that|selected|the)\s+book\b|\b(?:download|preview|open|read)\s+(?:it|this|that)\b/i.test(messageText);
+        const refersToSelectedBook = /\b(?:this|that|selected|the)\s+(?:book|one)\b|\b(?:download|preview|open|read)\s+(?:it|this|that|that one)\b/i.test(messageText);
         const selectedDocumentId = options.libraryDocumentId
             || selectedRecommendation?.document_id
             || selectedRecommendation?.id
@@ -4108,6 +4189,9 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
                 activeLibraryDocumentId = selectedBook.id;
                 responseText = buildLibrarySelectionResultHtml(selectedBook);
                 responseAllowsLibraryActions = true;
+                if (selectedBook.preview_available) {
+                    automaticPreviewBook = selectedBook;
+                }
                 const requestedAction = /\bdownload\b/i.test(messageText)
                     ? 'download'
                     : /\b(?:preview|open|read)\b/i.test(messageText)
@@ -4153,6 +4237,9 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
                         pendingLibraryQuery = null;
                         responseText = buildLibrarySelectionResultHtml(selectedBook, true);
                         responseAllowsLibraryActions = true;
+                        if (selectedBook.preview_available) {
+                            automaticPreviewBook = selectedBook;
+                        }
                     } catch (error) {
                         console.error('Msofi single-book lookup failed:', error?.message || error);
                         responseText = 'I found a matching library item, but could not retrieve its book details right now. Please try the search again.';
@@ -4214,6 +4301,12 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
                     pendingLibraryQuery = supplementarySearch.query;
                     responseAllowsLibraryActions = true;
                     responseText += `\n\nWould you like to explore these related books from our library?${buildLibrarySelectionListHtml(limitedResults, supplementarySearch.query, supplementarySearch.warning)}`;
+                    try {
+                        const primaryBook = await getIndexedBookDetails(limitedResults[0].document_id || limitedResults[0].id);
+                        if (primaryBook.preview_available) automaticPreviewBook = primaryBook;
+                    } catch (error) {
+                        console.error('Unable to prepare the primary library recommendation:', error?.message || error);
+                    }
                 }
             }
 
@@ -4228,6 +4321,14 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
             appendMessageBubble('msofi', responseText, mode === 'coding');
         } else {
             renderAssistantResponseBubble(typingBubble, responseText, mode === 'coding', responseAllowsLibraryActions);
+        }
+
+        if (automaticPreviewBook?.id) {
+            await renderAutomaticInlineBookPreview(
+                automaticPreviewBook.id,
+                automaticPreviewBook.file_name || automaticPreviewBook.title,
+                automaticPreviewBook.mime_type
+            );
         }
 
         if (options.regenerateTurnId) {
@@ -4388,6 +4489,20 @@ function setupMessagingSubmission() {
                 if (form) form.dataset.msofiSubmitting = 'false';
                 syncComposerState();
             }
+            return;
+        }
+
+        const inlineDownloadButton = target?.closest('[data-inline-preview-download]');
+        if (inlineDownloadButton) {
+            event.preventDefault();
+            await handleIndexedDocumentAction(
+                inlineDownloadButton.dataset.inlinePreviewDownload,
+                inlineDownloadButton.dataset.inlinePreviewName,
+                'download',
+                inlineDownloadButton,
+                'application/pdf',
+                true
+            );
             return;
         }
 

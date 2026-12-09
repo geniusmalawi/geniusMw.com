@@ -28,15 +28,12 @@ type GeminiFallbackOptions = {
 
 const MODEL_NAME_PATTERN = /^[a-z][a-z0-9.-]{1,79}$/i;
 
-export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
-export const DEFAULT_GEMINI_FALLBACK_MODELS = [
-  "gemini-3.6-flash",
-  "gemini-3.5-flash-lite",
-];
+export const DEFAULT_GEMINI_MODEL = "";
+export const DEFAULT_GEMINI_FALLBACK_MODELS: string[] = [];
 
 export function getGeminiModelCandidates(primaryValue: string, fallbackValue: string) {
   const primary = primaryValue.trim();
-  if (!MODEL_NAME_PATTERN.test(primary)) {
+  if (primary && !MODEL_NAME_PATTERN.test(primary)) {
     throw new Error("GEMINI_MODEL must contain one valid Gemini model identifier.");
   }
 
@@ -48,7 +45,28 @@ export function getGeminiModelCandidates(primaryValue: string, fallbackValue: st
     throw new Error("GEMINI_FALLBACK_MODELS must contain at most two valid comma-separated model identifiers.");
   }
 
-  return [...new Set([primary, ...fallbacks])];
+  return [...new Set([...(primary ? [primary] : []), ...fallbacks])];
+}
+
+export async function discoverVerifiedGeminiModels(apiKey: string, signal?: AbortSignal) {
+  if (!apiKey) return [];
+  const url = new URL("https://generativelanguage.googleapis.com/v1beta/models");
+  url.searchParams.set("key", apiKey);
+  const response = await fetch(url, { method: "GET", signal });
+  if (!response.ok) {
+    return [];
+  }
+  const payload = await response.json().catch(() => null);
+  const models = Array.isArray(payload?.models) ? payload.models : [];
+  return [...new Set(models
+    .filter((model: Record<string, unknown>) =>
+      typeof model.name === "string"
+      && Array.isArray(model.supportedGenerationMethods)
+      && model.supportedGenerationMethods.includes("generateContent")
+      && /^models\/gemini-[a-z0-9.-]+$/i.test(model.name)
+    )
+    .map((model: Record<string, unknown>) => String(model.name).replace(/^models\//, "")))
+  ].slice(0, 8);
 }
 
 function classifyProviderFailure(status: number, message: string): GeminiFailureCategory {

@@ -10,9 +10,10 @@ project used by production or preview:
 - `GEMINI_API_KEY` — a valid Gemini API key or authorization key. Use a key
   restricted to the Generative Language API. Google documents that unrestricted
   standard keys are rejected; authorization keys are supported.
-- `GEMINI_MODEL` — primary model; defaults to `gemini-3.8-flash`.
-- `GEMINI_FALLBACK_MODELS` — optional comma-separated fallbacks; defaults to
-  `gemini-3.6-flash,gemini-3.5-flash-lite`.
+- `GEMINI_MODEL` — optional primary model. When omitted, the service discovers
+  models that support `generateContent` and verifies them with this API key.
+- `GEMINI_FALLBACK_MODELS` — optional comma-separated fallbacks. The service
+  verifies configured names against the provider model catalog before use.
 
 The model identifiers above are listed as stable models in
 [Google's Gemini model documentation](https://ai.google.dev/gemini-api/docs/models).

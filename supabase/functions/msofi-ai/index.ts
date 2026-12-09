@@ -16,6 +16,7 @@ import { embedTexts, toVectorLiteral } from "../_shared/library_embeddings.ts";
 import {
   DEFAULT_GEMINI_FALLBACK_MODELS,
   DEFAULT_GEMINI_MODEL,
+  discoverVerifiedGeminiModels,
   getGeminiModelCandidates,
   runGeminiWithFallback,
   type GeminiFailureCategory,
@@ -98,13 +99,27 @@ async function tryGeminiStreamModel(
   });
 }
 
-function getConfiguredGeminiModels() {
+async function getConfiguredGeminiModels(apiKey: string) {
   const primary = Deno.env.get("GEMINI_MODEL") || DEFAULT_GEMINI_MODEL;
   const configuredFallbacks = Deno.env.get("GEMINI_FALLBACK_MODELS");
   const fallbacks = configuredFallbacks === undefined
     ? DEFAULT_GEMINI_FALLBACK_MODELS.join(",")
     : configuredFallbacks;
-  return getGeminiModelCandidates(primary, fallbacks);
+  const configured = getGeminiModelCandidates(primary, fallbacks);
+  const verified = await discoverVerifiedGeminiModels(apiKey);
+
+  if (!verified.length) {
+    if (configured.length) return configured;
+    throw new Error("No Gemini models could be verified for this API key. Configure GEMINI_MODEL with an accessible model identifier.");
+  }
+
+  const configuredVerified = configured.filter((model) => verified.includes(model));
+  const remaining = verified.filter((model) => !model.includes("pro") && !configuredVerified.includes(model));
+  return [...new Set([
+    ...configuredVerified,
+    ...remaining,
+    ...verified,
+  ])].slice(0, 6);
 }
 
 function getGeminiFailureMessage(category: GeminiFailureCategory) {
@@ -388,7 +403,7 @@ async function runHealthCheck(
   let models: string[] = [];
   let modelConfigurationError = "";
   try {
-    models = getConfiguredGeminiModels();
+    models = await getConfiguredGeminiModels(apiKey);
   } catch (error) {
     modelConfigurationError = error instanceof Error ? error.message : "Invalid Gemini model configuration.";
   }
@@ -547,7 +562,7 @@ serve(async (req) => {
 
     let modelsToTry: string[];
     try {
-      modelsToTry = getConfiguredGeminiModels();
+      modelsToTry = await getConfiguredGeminiModels(apiKey);
     } catch (error) {
       console.error(JSON.stringify({
         event: "gemini_configuration_failed",

@@ -6939,6 +6939,53 @@ body.msofi-ai-page .msofi-book-preview-loading {
     text-align: center;
 }
 
+body.msofi-ai-page .msofi-inline-book-preview {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-height: 420px;
+    margin-top: 12px;
+    overflow: hidden;
+    border: 1px solid var(--chat-border);
+    border-radius: 12px;
+    background: #fff;
+}
+
+body.msofi-ai-page .msofi-inline-preview-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--chat-border);
+    color: var(--chat-text);
+}
+
+body.msofi-ai-page .msofi-inline-preview-heading button {
+    min-height: 34px;
+    border: 1px solid var(--chat-accent);
+    border-radius: 8px;
+    padding: 6px 10px;
+    color: #fff;
+    background: var(--chat-accent);
+}
+
+body.msofi-ai-page .msofi-inline-pdf-viewer {
+    display: block;
+    width: 100%;
+    height: min(620px, 70vh);
+    border: 0;
+    background: #fff;
+}
+
+body.msofi-ai-page .msofi-book-preview-unavailable,
+body.msofi-ai-page .msofi-book-preview-loading {
+    grid-column: 1 / -1;
+    padding: 16px;
+    color: var(--chat-muted);
+    text-align: center;
+}
+
 body.msofi-ai-page .msofi-visually-hidden {
     position: absolute;
     width: 1px;
@@ -6986,5 +7033,14 @@ body.msofi-ai-page .msofi-visually-hidden {
 
     body.msofi-ai-page .msofi-book-preview-toolbar button {
         flex: 0 0 auto;
+    }
+
+    body.msofi-ai-page .msofi-inline-book-preview {
+        min-height: 360px;
+    }
+
+    body.msofi-ai-page .msofi-inline-pdf-viewer {
+        height: 60vh;
+        min-height: 360px;
     }
 }

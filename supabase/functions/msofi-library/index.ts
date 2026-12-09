@@ -1187,12 +1187,30 @@ async function serveDocument(req: Request, body: Record<string, unknown>, user: 
     ? `${filename}${extension}`
     : filename;
   const asciiFilename = outputFilename.replace(/[^\x20-\x7E]/g, "_");
-  return new Response(fileBytes, {
-    status: 200,
+  const rangeHeader = body.download === true ? "" : (req.headers.get("range") || "");
+  const rangeMatch = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+  let status = 200;
+  let outputBytes = fileBytes;
+  let contentRange: string | null = null;
+  if (rangeMatch && !body.download) {
+    const start = rangeMatch[1] ? Number(rangeMatch[1]) : 0;
+    const end = rangeMatch[2] ? Number(rangeMatch[2]) : fileBytes.byteLength - 1;
+    if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end >= start && start < fileBytes.byteLength) {
+      const boundedEnd = Math.min(end, fileBytes.byteLength - 1);
+      outputBytes = fileBytes.slice(start, boundedEnd + 1);
+      status = 206;
+      contentRange = `bytes ${start}-${boundedEnd}/${fileBytes.byteLength}`;
+    }
+  }
+  return new Response(outputBytes, {
+    status,
     headers: {
       ...corsHeaders(req.headers.get("origin")),
       "Content-Type": responseMimeType,
       "Content-Disposition": `${disposition}; filename="${asciiFilename}"; filename*=UTF-8''${encodeURIComponent(outputFilename)}`,
+      "Accept-Ranges": "bytes",
+      "Content-Length": String(outputBytes.byteLength),
+      ...(contentRange ? { "Content-Range": contentRange } : {}),
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     },
