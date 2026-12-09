@@ -10,14 +10,45 @@ function escapeHtml(value) {
 }
 
 function buildSearchQuery(message) {
-    return String(message || '').replace(/\s+/g, ' ').trim();
+    return String(message || '')
+        .replace(/\b(?:please|can you|could you|i want|i need|find|search|show|give|download|book|books|textbook|textbooks|number|for me|about)\b/gi, ' ')
+        .replace(/\b\d+(?:st|nd|rd|th)?\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        || 'books';
+}
+
+function detectSupplementaryBookIntent(message) {
+    const text = String(message || '').trim();
+    if (!text) return { isEducational: false, subject: '', query: '' };
+
+    if (/\b(?:download|find|search|show|recommend|suggest|list)\b.*\b(?:book|textbook|novel|pdf)\b/i.test(text)) {
+        return { isEducational: false, subject: '', query: '' };
+    }
+
+    const topics = [
+        ['biology', /\b(biology|photosynthesis|genetics|ecology|microbiology|anatomy|cell biology)\b/i],
+        ['chemistry', /\b(chemistry|chemical|organic chemistry|atom|periodic table)\b/i],
+        ['physics', /\b(physics|motion|electricity|magnetism|thermodynamics)\b/i],
+        ['mathematics', /\b(mathematics|maths|algebra|geometry|calculus|statistics)\b/i],
+        ['accounting', /\b(accounting|bookkeeping|balance sheet|financial statements)\b/i],
+        ['agriculture', /\b(agriculture|farming|crop|livestock|climate change)\b/i],
+        ['entrepreneurship', /\b(entrepreneurship|business plan|small business)\b/i],
+        ['computer science', /\b(computer science|programming|coding|algorithms|data structures)\b/i],
+        ['nursing', /\b(nursing|patient care|pharmacology)\b/i],
+        ['geography', /\b(geography|climate|population|environment)\b/i],
+    ];
+    const match = topics.find(([, pattern]) => pattern.test(text));
+    return match
+        ? { isEducational: true, subject: match[0], query: text.slice(0, 240) }
+        : { isEducational: false, subject: '', query: '' };
 }
 
 function detectLibraryIntent(message) {
     const text = String(message || '').toLowerCase();
     if (!text.trim()) return { isLibraryRequest: false, reason: 'empty' };
 
-    const hasLibrarySignals = /\b(book|books|textbook|textbooks|pdf|past papers?|exam papers?|novels?|nursing|primary|jce|msce|form [1-4]|class [1-4]|download|study guide|revision|syllabus|library)\b/i.test(text);
+    const hasLibrarySignals = /\b(book|books|textbook|textbooks|pdf|past papers?|exam papers?|novels?|nursing|primary|jce|msce|form [1-4]|class [1-4]|download|study guide|revision|syllabus|library|biology|chemistry|physics|mathematics|accounting|agriculture|entrepreneurship|anatomy)\b/i.test(text);
     if (!hasLibrarySignals) return { isLibraryRequest: false, reason: 'no-signal' };
 
     let category = 'books';
@@ -88,12 +119,14 @@ async function searchMebvLibrary(query, context = {}) {
 
 export {
     detectLibraryIntent,
+    detectSupplementaryBookIntent,
     searchMebvLibrary,
     escapeHtml
 };
 
 export default {
     detectLibraryIntent,
+    detectSupplementaryBookIntent,
     searchMebvLibrary,
     escapeHtml
 };

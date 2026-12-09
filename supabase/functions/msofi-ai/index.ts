@@ -136,17 +136,27 @@ function getGeminiFailureStatus(category: GeminiFailureCategory) {
   return 503;
 }
 
-function geminiFailureResponse(category: GeminiFailureCategory, requestId: string, message = getGeminiFailureMessage(category)) {
+function geminiFailureResponse(
+  category: GeminiFailureCategory,
+  requestId: string,
+  message = getGeminiFailureMessage(category),
+  upstreamStatus: number | null = null,
+  model: string | null = null,
+) {
   console.error(JSON.stringify({
     event: "gemini_request_failed",
     request_id: requestId,
     provider: "google_gemini",
+    model,
+    upstream_status: upstreamStatus,
     category,
   }));
   return new Response(JSON.stringify({
     success: false,
     error: message,
     category,
+    upstream_status: upstreamStatus,
+    model,
     correlation_id: requestId,
   }), {
     status: getGeminiFailureStatus(category),
@@ -680,6 +690,9 @@ serve(async (req) => {
       return geminiFailureResponse(
         modelAttempt.failure?.category || "provider_unavailable",
         requestId,
+        getGeminiFailureMessage(modelAttempt.failure?.category || "provider_unavailable"),
+        modelAttempt.failure?.status ?? null,
+        modelAttempt.failure?.model ?? null,
       );
     }
 

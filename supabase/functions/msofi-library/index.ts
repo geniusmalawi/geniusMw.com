@@ -845,9 +845,20 @@ async function embedQuery(query: string) {
     msce: "Malawi School Certificate of Education",
     jce: "Junior Certificate of Education",
   };
-  const expanded = query.replace(/\b(bio|chem|maths|math|f4|msce|jce)\b/gi, (term) =>
+  let expanded = query.replace(/\b(bio|chem|maths|math|f4|msce|jce)\b/gi, (term) =>
     `${term} ${synonyms[term.toLowerCase()] || ""}`
   ).trim();
+  if (/\bbiology\b/i.test(expanded)) {
+    expanded = `${expanded} biology textbook general biology cell biology human biology genetics ecology microbiology`;
+  } else if (/\baccounting\b/i.test(expanded)) {
+    expanded = `${expanded} accounting textbook financial accounting management accounting`;
+  } else if (/\bcomputer science\b/i.test(expanded)) {
+    expanded = `${expanded} computer science programming algorithms data structures`;
+  } else if (/\bphysics\b/i.test(expanded)) {
+    expanded = `${expanded} physics textbook mechanics electricity magnetism thermodynamics`;
+  } else if (/\bagriculture\b/i.test(expanded)) {
+    expanded = `${expanded} agriculture crop science livestock agricultural economics`;
+  }
   const [embedding] = await embedTexts([expanded || query], "RETRIEVAL_QUERY", GEMINI_API_KEY, EMBEDDING_MODEL);
   return embedding;
 }

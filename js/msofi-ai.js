@@ -8,7 +8,7 @@
 // =====================================================================
 
 import { supabase, authAPI, storageAPI, validateFile, subscribeToProfileUpdates } from './supabase.js';
-import { detectLibraryIntent, searchMebvLibrary, escapeHtml } from './msofi-gateway.js';
+import { detectLibraryIntent, detectSupplementaryBookIntent, searchMebvLibrary, escapeHtml } from './msofi-gateway.js';
 import { ENV } from './env.js';
 
 const DEBUG = false;
@@ -466,6 +466,29 @@ function getBookRecommendationsFromConversation() {
         if (books.length) return books;
     }
     return [];
+}
+
+function getLibrarySearchStateFromConversation() {
+    for (let turnIndex = persistedConversationTurns.length - 1; turnIndex >= 0; turnIndex -= 1) {
+        const turn = persistedConversationTurns[turnIndex];
+        const template = document.createElement('template');
+        template.innerHTML = String(turn?.response || '');
+        const cards = Array.from(template.content.querySelectorAll('[data-library-recommendation-id]'));
+        if (!cards.length) continue;
+        const results = cards.map((card) => ({
+            id: card.getAttribute('data-library-recommendation-id') || '',
+            document_id: card.getAttribute('data-library-recommendation-id') || '',
+            title: card.getAttribute('data-library-recommendation-title') || ''
+        })).filter((book) => book.id);
+        if (!results.length) continue;
+        const prompt = String(turn?.prompt || '').trim();
+        const intro = template.content.querySelector('.msofi-library-results-intro')?.textContent || '';
+        return {
+            results,
+            query: prompt || intro || 'your search'
+        };
+    }
+    return { results: [], query: '' };
 }
 
 function buildProfilePayload(payload = {}, existingProfile = userProfile || {}, authUser = currentUser) {
@@ -1039,8 +1062,9 @@ function setActiveConversation(conversationId) {
     activeConversationId = conversation.id;
     persistedConversationTurns = (conversation.messages || []).map((entry) => ({ ...entry }));
     activeLibraryDocumentId = conversation.messages?.[conversation.messages.length - 1]?.library_document_id || null;
-    pendingLibraryResults = null;
-    pendingLibraryQuery = null;
+    const libraryState = getLibrarySearchStateFromConversation();
+    pendingLibraryResults = libraryState.results.length ? libraryState.results : null;
+    pendingLibraryQuery = libraryState.query || null;
     renderPersistedConversationHistory({ forceScroll: true });
     renderConversationHistoryList();
 }
@@ -1863,6 +1887,9 @@ async function loadPersistedConversationHistory() {
         const activeConversation = getConversationById(activeConversationId);
         persistedConversationTurns = (activeConversation?.messages || []).map((entry) => ({ ...entry }));
         activeLibraryDocumentId = activeConversation?.messages?.[activeConversation.messages.length - 1]?.library_document_id || null;
+        const libraryState = getLibrarySearchStateFromConversation();
+        pendingLibraryResults = libraryState.results.length ? libraryState.results : null;
+        pendingLibraryQuery = libraryState.query || null;
         renderPersistedConversationHistory({ forceScroll: true });
         renderConversationHistoryList();
         subscribeToConversationHistory();
@@ -3155,6 +3182,23 @@ function buildBookActions(item, title, fileName) {
     return `<div class="msofi-library-actions">${selectable}${previewButton}${downloadButton}</div>`;
 }
 
+function getRelatedLibrarySubjects(query) {
+    const text = String(query || '').toLowerCase();
+    const maps = [
+        ['biology', ['Human Biology', 'Cell Biology', 'Genetics', 'Plant Biology', 'Ecology', 'Microbiology']],
+        ['chemistry', ['General Chemistry', 'Organic Chemistry', 'Inorganic Chemistry', 'Biochemistry']],
+        ['physics', ['Mechanics', 'Electricity', 'Magnetism', 'Thermodynamics']],
+        ['mathematics', ['Algebra', 'Geometry', 'Calculus', 'Statistics']],
+        ['accounting', ['Financial Accounting', 'Management Accounting', 'Auditing']],
+        ['agriculture', ['Crop Science', 'Animal Science', 'Agricultural Economics', 'Climate Change']],
+        ['computer', ['Programming', 'Algorithms', 'Computer Networks', 'Database Systems']],
+        ['nursing', ['Anatomy', 'Pharmacology', 'Patient Care', 'Public Health']],
+        ['geography', ['Physical Geography', 'Human Geography', 'Environmental Science']],
+    ];
+    const map = maps.find(([keyword]) => text.includes(keyword));
+    return map ? map[1].slice(0, 5) : [];
+}
+
 function buildLibrarySelectionListHtml(results, query, warning = '') {
     if (!Array.isArray(results) || !results.length) {
         return '<div class="msofi-library-results">No matching books with verified MEBV Library records were found.</div>';
@@ -3194,9 +3238,15 @@ function buildLibrarySelectionListHtml(results, query, warning = '') {
         `;
     }).join('');
     const warningMarkup = warning ? `<div class="msofi-library-result-meta">${escapeHtml(warning)}</div>` : '';
+    const relatedSubjects = getRelatedLibrarySubjects(query);
+    const relatedMarkup = relatedSubjects.length
+        ? `<div class="msofi-library-related-searches"><span>Related searches:</span>${relatedSubjects.map((subject) =>
+            `<button type="button" data-library-related-search="${escapeHtml(subject)}">${escapeHtml(subject)}</button>`
+        ).join('')}</div>`
+        : '';
     return `<div class="msofi-library-results">
         <div class="msofi-library-results-intro">Verified MEBV Library matches for “${escapeHtml(query || 'your search')}”. Select Preview or Download, or reply with a number or title.</div>
-        ${warningMarkup}${cards}
+        ${warningMarkup}${cards}${relatedMarkup}
     </div>`;
 }
 
@@ -3319,6 +3369,7 @@ function sanitizeAssistantMarkup(markup, allowLibraryActions = false) {
             'data-library-select-title',
             'data-library-recommendation-id',
             'data-library-recommendation-title',
+            'data-library-related-search',
             'src',
             'alt',
             'loading',
@@ -3922,8 +3973,15 @@ async function callMsofiEdgeFunction(messageText, mode, fileUrl, context = {}, r
 
         const contentType = response.headers.get('content-type') || '';
         if (!response.ok) {
-            const errorData = await response.json().catch(() => ({}));
-            throw getResponseError(errorData.error || `Msofi AI returned HTTP ${response.status}.`, errorData);
+            const responseForBody = response.clone();
+            const errorData = await responseForBody.json().catch(() => ({}));
+            const upstreamMessage = !Object.keys(errorData).length
+                ? await response.clone().text().catch(() => '')
+                : '';
+            throw getResponseError(
+                errorData.error || upstreamMessage || `Msofi AI returned HTTP ${response.status}.`,
+                { ...errorData, upstream_status: response.status }
+            );
         }
 
         if (contentType.includes('application/json')) {
@@ -4016,18 +4074,38 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
         const selectionIndex = getLibrarySelectionIndex(messageText, bookRecommendations);
         const selectedRecommendation = selectionIndex >= 0 ? bookRecommendations[selectionIndex] : null;
         const selectionRequest = isLibrarySelectionRequest(messageText, bookRecommendations.length > 0);
+        const listPreviousResults = /\b(?:list|show|repeat|display)\s+(?:them|the (?:books?|results?|recommendations?)|my (?:books?|results?))\b/i.test(messageText)
+            || /^\s*(?:list|show)\s+(?:them|results)\s*[.!?]*$/i.test(messageText);
         const refersToSelectedBook = /\b(?:this|that|selected|the)\s+book\b|\b(?:download|preview|open|read)\s+(?:it|this|that)\b/i.test(messageText);
         const selectedDocumentId = options.libraryDocumentId
             || selectedRecommendation?.document_id
             || selectedRecommendation?.id
             || (isBookActionRequest(messageText) && refersToSelectedBook ? activeLibraryDocumentId : null);
 
-        if (selectedDocumentId && (options.libraryDocumentId || selectedRecommendation || isBookActionRequest(messageText))) {
+        if (listPreviousResults) {
+            const state = pendingLibraryResults?.length
+                ? { results: pendingLibraryResults, query: pendingLibraryQuery || 'your previous search' }
+                : getLibrarySearchStateFromConversation();
+            if (state.results.length) {
+                const searchResult = pendingLibraryQuery
+                    ? await searchMebvLibrary(pendingLibraryQuery)
+                    : null;
+                if (searchResult?.ok && searchResult.results?.length) {
+                    pendingLibraryResults = searchResult.results;
+                    pendingLibraryQuery = searchResult.query;
+                    responseText = buildLibrarySelectionListHtml(searchResult.results, searchResult.query, searchResult.warning);
+                } else {
+                    responseText = buildLibrarySelectionListHtml(state.results, state.query);
+                }
+                responseAllowsLibraryActions = true;
+            } else {
+                responseText = 'I don’t have a recent book search in this conversation. Ask me to find a book on a topic, such as “Find biology textbooks.”';
+                responseAllowsLibraryActions = true;
+            }
+        } else if (selectedDocumentId && (options.libraryDocumentId || selectedRecommendation || isBookActionRequest(messageText))) {
             try {
                 const selectedBook = await getIndexedBookDetails(selectedDocumentId);
                 activeLibraryDocumentId = selectedBook.id;
-                pendingLibraryResults = null;
-                pendingLibraryQuery = null;
                 responseText = buildLibrarySelectionResultHtml(selectedBook);
                 responseAllowsLibraryActions = true;
                 const requestedAction = /\bdownload\b/i.test(messageText)
@@ -4124,6 +4202,21 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
                 return false;
             }
 
+            const supplementaryIntent = detectSupplementaryBookIntent(messageText);
+            if (supplementaryIntent.isEducational && !libraryIntent.isLibraryRequest) {
+                const supplementarySearch = await searchMebvLibrary(supplementaryIntent.subject, {
+                    category: 'library',
+                    subject: supplementaryIntent.subject
+                });
+                if (supplementarySearch.ok && supplementarySearch.results?.length) {
+                    const limitedResults = supplementarySearch.results.slice(0, 3);
+                    pendingLibraryResults = limitedResults;
+                    pendingLibraryQuery = supplementarySearch.query;
+                    responseAllowsLibraryActions = true;
+                    responseText += `\n\nWould you like to explore these related books from our library?${buildLibrarySelectionListHtml(limitedResults, supplementarySearch.query, supplementarySearch.warning)}`;
+                }
+            }
+
             if (data.conversation_id) {
                 activeConversationId = data.conversation_id;
             }
@@ -4176,10 +4269,32 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
             }
         } else {
             const errorMessage = err?.message || 'An unexpected error occurred.';
+            const supplementaryIntent = detectSupplementaryBookIntent(messageText);
+            if (supplementaryIntent.isEducational && !detectLibraryIntent(messageText).isLibraryRequest) {
+                try {
+                    const fallbackSearch = await searchMebvLibrary(supplementaryIntent.subject, {
+                        category: 'library',
+                        subject: supplementaryIntent.subject
+                    });
+                    if (fallbackSearch.ok && fallbackSearch.results?.length) {
+                        const limitedResults = fallbackSearch.results.slice(0, 3);
+                        pendingLibraryResults = limitedResults;
+                        pendingLibraryQuery = fallbackSearch.query;
+                        responseText = `${errorMessage}\n\nThe related book library is still available:${buildLibrarySelectionListHtml(limitedResults, fallbackSearch.query, fallbackSearch.warning)}`;
+                    }
+                } catch (fallbackError) {
+                    console.error('Supplementary library fallback failed:', fallbackError?.message || fallbackError);
+                }
+            }
             if (typingBubble) {
-                renderAssistantResponseBubble(typingBubble, `Msofi AI could not complete your request: ${errorMessage}`);
+                renderAssistantResponseBubble(
+                    typingBubble,
+                    responseText || `Msofi AI could not complete your request: ${errorMessage}`,
+                    mode === 'coding',
+                    Boolean(responseText)
+                );
             } else {
-                appendMessageBubble('msofi', `Msofi AI could not complete your request: ${errorMessage}`);
+                appendMessageBubble('msofi', responseText || `Msofi AI could not complete your request: ${errorMessage}`);
             }
         }
         return false;
@@ -4237,6 +4352,15 @@ function setupMessagingSubmission() {
 
     viewport.addEventListener('click', async (event) => {
         const target = event.target instanceof Element ? event.target : null;
+        const relatedSearch = target?.closest('[data-library-related-search]');
+        if (relatedSearch) {
+            event.preventDefault();
+            if (submissionInFlight) return;
+            input.value = `Find ${relatedSearch.dataset.libraryRelatedSearch}`;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            document.getElementById('chat-input-form')?.requestSubmit();
+            return;
+        }
         const starterPrompt = target?.closest('[data-starter-prompt]');
         if (starterPrompt) {
             input.value = starterPrompt.dataset.starterPrompt || '';
