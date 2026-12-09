@@ -1,15 +1,6 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { embedTexts, toVectorLiteral } from "../_shared/library_embeddings.ts";
 
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
-const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") || "";
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-const MEBV_SUPABASE_URL = Deno.env.get("MEBV_SUPABASE_URL") || "";
-const MEBV_SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("MEBV_SUPABASE_SERVICE_ROLE_KEY") || "";
-const GOOGLE_SERVICE_ACCOUNT_JSON = Deno.env.get("GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON") || "";
-const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY") || "";
-const EMBEDDING_MODEL = Deno.env.get("MSOFI_EMBEDDING_MODEL") || "gemini-embedding-001";
 const VECTOR_DIMENSIONS = 768;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_PDF_PAGES = 250;
@@ -24,12 +15,32 @@ const ALLOWED_ORIGINS = new Set([
   "https://geniusmw-com.pages.dev",
 ]);
 
-const supabaseAdmin = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
-  ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
-  : null;
-const mebvClient = MEBV_SUPABASE_URL && MEBV_SUPABASE_SERVICE_ROLE_KEY
-  ? createClient(MEBV_SUPABASE_URL, MEBV_SUPABASE_SERVICE_ROLE_KEY)
-  : null;
+type RuntimeConfig = {
+  supabaseUrl: string;
+  supabaseAnonKey: string;
+  supabaseServiceRoleKey: string;
+  mebvSupabaseUrl: string;
+  mebvServiceRoleKey: string;
+  googleServiceAccountJson: string;
+  geminiApiKey: string;
+  embeddingModel: string;
+};
+
+function getRuntimeConfig(): RuntimeConfig {
+  return {
+    supabaseUrl: Deno.env.get("SUPABASE_URL") || "",
+    supabaseAnonKey: Deno.env.get("SUPABASE_ANON_KEY") || "",
+    supabaseServiceRoleKey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "",
+    mebvSupabaseUrl: Deno.env.get("MEBV_SUPABASE_URL") || "",
+    mebvServiceRoleKey: Deno.env.get("MEBV_SUPABASE_SERVICE_ROLE_KEY") || "",
+    googleServiceAccountJson: Deno.env.get("GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON") || "",
+    geminiApiKey: Deno.env.get("GEMINI_API_KEY") || "",
+    embeddingModel: Deno.env.get("MSOFI_EMBEDDING_MODEL") || "gemini-embedding-001",
+  };
+}
+
+let supabaseAdmin: ReturnType<typeof createClient> | null = null;
+let mebvClient: ReturnType<typeof createClient> | null = null;
 
 type AuthenticatedUser = {
   id: string;
@@ -52,34 +63,68 @@ type LibraryDocument = {
   source_checksum: string | null;
 };
 
-function corsHeaders(origin: string | null) {
+const ALLOWED_CORS_REQUEST_HEADERS = new Set([
+  "authorization",
+  "apikey",
+  "content-type",
+  "x-client-info",
+  "x-correlation-id",
+  "x-supabase-api-version",
+  "x-supabase-client-platform",
+  "x-supabase-client-platform-version",
+  "x-supabase-client-runtime",
+  "x-supabase-client-runtime-version",
+]);
+
+function corsHeaders(origin: string | null, requestedHeaders = "") {
   const headers: Record<string, string> = {
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Headers": [...ALLOWED_CORS_REQUEST_HEADERS].join(", "),
     "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Vary": "Origin",
+    "Access-Control-Expose-Headers": "X-Correlation-ID, Content-Disposition, Accept-Ranges, Content-Range",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin, Access-Control-Request-Headers",
   };
   if (origin && ALLOWED_ORIGINS.has(origin)) {
     headers["Access-Control-Allow-Origin"] = origin;
+    const requested = requestedHeaders.split(",").map((header) => header.trim().toLowerCase()).filter(Boolean);
+    if (requested.every((header) => /^[a-z0-9!#$%&'*+.^_`|~-]+$/.test(header))) {
+      headers["Access-Control-Allow-Headers"] = [...new Set([
+        ...ALLOWED_CORS_REQUEST_HEADERS,
+        ...requested,
+      ])].join(", ");
+    }
   }
   return headers;
 }
 
-function jsonResponse(payload: unknown, status: number, origin: string | null) {
+function jsonResponse(payload: unknown, status: number, origin: string | null, requestId = "") {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       ...corsHeaders(origin),
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
+      ...(requestId ? { "X-Correlation-ID": requestId } : {}),
     },
   });
 }
 
 function getServiceClient() {
-  if (!supabaseAdmin) {
-    throw new Error("Supabase service configuration is unavailable.");
+  const config = getRuntimeConfig();
+  if (!config.supabaseUrl || !config.supabaseServiceRoleKey) {
+    throw new Error("Configuration error: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required.");
   }
+  if (!supabaseAdmin) supabaseAdmin = createClient(config.supabaseUrl, config.supabaseServiceRoleKey);
   return supabaseAdmin;
+}
+
+function getMebvClient() {
+  const config = getRuntimeConfig();
+  if (!config.mebvSupabaseUrl || !config.mebvServiceRoleKey) {
+    throw new Error("Configuration error: MEBV_SUPABASE_URL and MEBV_SUPABASE_SERVICE_ROLE_KEY are required.");
+  }
+  if (!mebvClient) mebvClient = createClient(config.mebvSupabaseUrl, config.mebvServiceRoleKey);
+  return mebvClient;
 }
 
 async function authenticate(req: Request): Promise<AuthenticatedUser> {
@@ -87,12 +132,13 @@ async function authenticate(req: Request): Promise<AuthenticatedUser> {
   if (!authorization?.startsWith("Bearer ")) {
     throw new Error("Authentication required.");
   }
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-    throw new Error("Supabase authentication is not configured.");
+  const config = getRuntimeConfig();
+  if (!config.supabaseUrl || !config.supabaseAnonKey) {
+    throw new Error("Configuration error: SUPABASE_URL and SUPABASE_ANON_KEY are required for authentication.");
   }
 
-  const response = await fetch(`${SUPABASE_URL.replace(/\/$/, "")}/auth/v1/user`, {
-    headers: { Authorization: authorization, apikey: SUPABASE_ANON_KEY },
+  const response = await fetch(`${config.supabaseUrl.replace(/\/$/, "")}/auth/v1/user`, {
+    headers: { Authorization: authorization, apikey: config.supabaseAnonKey },
   });
   if (!response.ok) {
     throw new Error("Your session is invalid or expired. Please sign in again.");
@@ -227,11 +273,17 @@ async function getDriveAccessToken() {
   if (cachedDriveToken && cachedDriveToken.expiresAt > Date.now() + 60_000) {
     return cachedDriveToken.value;
   }
-  if (!GOOGLE_SERVICE_ACCOUNT_JSON) {
-    throw new Error("Google Drive indexing is not configured. Set GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON on the Edge Function.");
+  const serviceAccountJson = getRuntimeConfig().googleServiceAccountJson;
+  if (!serviceAccountJson) {
+    throw new Error("Configuration error: GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON is required for Google Drive access.");
   }
 
-  const account = JSON.parse(GOOGLE_SERVICE_ACCOUNT_JSON);
+  let account: Record<string, string>;
+  try {
+    account = JSON.parse(serviceAccountJson);
+  } catch {
+    throw new Error("Configuration error: GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON must contain valid JSON.");
+  }
   if (!account.client_email || !account.private_key) {
     throw new Error("The Google Drive service-account configuration is incomplete.");
   }
@@ -411,8 +463,9 @@ async function extractScannedPdfWithGemini(
   pageCount: number,
   targetPages: number[],
 ): Promise<DocumentSection[]> {
-  if (!GEMINI_API_KEY) {
-    throw new Error("The PDF has no searchable text. Configure GEMINI_API_KEY to OCR scanned pages.");
+  const config = getRuntimeConfig();
+  if (!config.geminiApiKey) {
+    throw new Error("Configuration error: GEMINI_API_KEY is required to OCR scanned library pages.");
   }
   if (targetPages.length > 40) {
     throw new Error("Scanned PDF OCR is limited to 40 pages per document. This file has too many pages without searchable text.");
@@ -421,7 +474,7 @@ async function extractScannedPdfWithGemini(
     throw new Error("Scanned PDF OCR is limited to 18 MB per file.");
   }
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -498,11 +551,11 @@ async function extractDocumentSections(fileId: string, metadata: Record<string, 
 }
 
 async function listCatalogBooks() {
-  if (!mebvClient) throw new Error("The MEBV catalog connection is not configured.");
+  const catalogClient = getMebvClient();
   const records: Array<Record<string, unknown>> = [];
   const pageSize = 500;
   for (let offset = 0; offset < 50_000; offset += pageSize) {
-    const { data, error } = await mebvClient
+    const { data, error } = await catalogClient
       .from("books")
       .select("*")
       .order("created_at", { ascending: true })
@@ -669,11 +722,12 @@ async function saveIndexedRevision(
       text: piece.text,
     }));
   });
+  const config = getRuntimeConfig();
   const embeddings = await embedTexts(
     chunks.map((chunk) => chunk.text),
     "RETRIEVAL_DOCUMENT",
-    GEMINI_API_KEY,
-    EMBEDDING_MODEL,
+    config.geminiApiKey,
+    config.embeddingModel,
   );
   const revisionId = crypto.randomUUID();
   const rows = chunks.map((chunk, index) => ({
@@ -859,7 +913,8 @@ async function embedQuery(query: string) {
   } else if (/\bagriculture\b/i.test(expanded)) {
     expanded = `${expanded} agriculture crop science livestock agricultural economics`;
   }
-  const [embedding] = await embedTexts([expanded || query], "RETRIEVAL_QUERY", GEMINI_API_KEY, EMBEDDING_MODEL);
+  const config = getRuntimeConfig();
+  const [embedding] = await embedTexts([expanded || query], "RETRIEVAL_QUERY", config.geminiApiKey, config.embeddingModel);
   return embedding;
 }
 
@@ -1000,7 +1055,7 @@ async function getBookDetails(documentId: string, user: AuthenticatedUser) {
 }
 
 async function enqueueCatalogSync() {
-  if (!mebvClient) throw new Error("The MEBV catalog connection is not configured.");
+  getMebvClient();
   const { data, error } = await getServiceClient().from("library_index_jobs")
     .insert({ job_type: "sync_catalog", status: "queued" })
     .select("id")
@@ -1034,16 +1089,17 @@ async function listIndexStatus() {
 }
 
 async function checkLibraryHealth(requestId: string) {
+  const config = getRuntimeConfig();
   const index: { configured: boolean; reachable: boolean; category?: string } = {
-    configured: Boolean(supabaseAdmin),
+    configured: Boolean(config.supabaseUrl && config.supabaseServiceRoleKey),
     reachable: false,
   };
   const catalog: { configured: boolean; reachable: boolean; category?: string } = {
-    configured: Boolean(mebvClient),
+    configured: Boolean(config.mebvSupabaseUrl && config.mebvServiceRoleKey),
     reachable: false,
   };
 
-  if (supabaseAdmin) {
+  if (index.configured) {
     const { error } = await getServiceClient().from("library_documents").select("id").limit(1);
     index.reachable = !error;
     if (error) {
@@ -1059,8 +1115,8 @@ async function checkLibraryHealth(requestId: string) {
   } else {
     index.category = "not_configured";
   }
-  if (mebvClient) {
-    const { error } = await mebvClient.from("books").select("id").limit(1);
+  if (catalog.configured) {
+    const { error } = await getMebvClient().from("books").select("id").limit(1);
     catalog.reachable = !error;
     if (error) {
       catalog.category = "database_unavailable";
@@ -1134,7 +1190,7 @@ function safeFilename(value: string) {
   return value.replace(/[\\/:*?"<>|\r\n]/g, "_").trim().slice(0, 240) || "library-document";
 }
 
-async function serveDocument(req: Request, body: Record<string, unknown>, user: AuthenticatedUser) {
+async function serveDocument(req: Request, body: Record<string, unknown>, user: AuthenticatedUser, requestId: string) {
   const documentId = String(body.document_id || "");
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(documentId)) {
     throw new Error("A valid document identifier is required.");
@@ -1213,19 +1269,55 @@ async function serveDocument(req: Request, body: Record<string, unknown>, user: 
       ...(contentRange ? { "Content-Range": contentRange } : {}),
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
+      "X-Correlation-ID": requestId,
     },
   });
 }
 
-serve(async (req) => {
+Deno.serve(async (req) => {
   const forwardedRequestId = req.headers.get("x-correlation-id") || "";
   const requestId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(forwardedRequestId)
     ? forwardedRequestId
     : crypto.randomUUID();
   const origin = req.headers.get("origin");
-  if (req.method === "OPTIONS") return new Response("ok", { status: 204, headers: corsHeaders(origin) });
-  if (req.method !== "POST") return jsonResponse({ success: false, error: "Method not allowed." }, 405, origin);
-  if (origin && !ALLOWED_ORIGINS.has(origin)) return jsonResponse({ success: false, error: "Origin is not allowed." }, 403, origin);
+  const requestedHeaders = req.headers.get("access-control-request-headers") || "";
+  console.info(JSON.stringify({
+    event: "msofi_library_request_received",
+    request_id: requestId,
+    method: req.method,
+    origin,
+  }));
+  if (req.method === "OPTIONS") {
+    console.info(JSON.stringify({
+      event: "msofi_library_preflight_completed",
+      request_id: requestId,
+      method: req.method,
+      status: 200,
+    }));
+    return new Response(null, {
+      status: 200,
+      headers: {
+        ...corsHeaders(origin, requestedHeaders),
+        "X-Correlation-ID": requestId,
+      },
+    });
+  }
+
+  const finish = (response: Response) => {
+    console.info(JSON.stringify({
+      event: "msofi_library_request_completed",
+      request_id: requestId,
+      method: req.method,
+      status: response.status,
+    }));
+    return response;
+  };
+  if (req.method !== "POST") {
+    return finish(jsonResponse({ success: false, error: "Method not allowed.", category: "invalid_request" }, 405, origin, requestId));
+  }
+  if (origin && !ALLOWED_ORIGINS.has(origin)) {
+    return finish(jsonResponse({ success: false, error: "Origin is not allowed.", category: "permission" }, 403, origin, requestId));
+  }
 
   try {
     const user = await authenticate(req);
@@ -1234,37 +1326,60 @@ serve(async (req) => {
 
     if (action === "health") {
       await requireSuperAdmin(user);
-      return jsonResponse(await checkLibraryHealth(requestId), 200, origin);
+      return finish(jsonResponse(await checkLibraryHealth(requestId), 200, origin, requestId));
     }
 
     if (action === "sync_catalog" || action === "list_status" || action === "retry_document" || action === "set_visibility") {
       await requireSuperAdmin(user);
-      if (action === "sync_catalog") return jsonResponse(await enqueueCatalogSync(), 202, origin);
-      if (action === "list_status") return jsonResponse(await listIndexStatus(), 200, origin);
+      if (action === "sync_catalog") return finish(jsonResponse(await enqueueCatalogSync(), 202, origin, requestId));
+      if (action === "list_status") return finish(jsonResponse(await listIndexStatus(), 200, origin, requestId));
       if (action === "set_visibility") {
-        return jsonResponse(await setDocumentVisibility(String(body.document_id || ""), body.visibility), 200, origin);
+        return finish(jsonResponse(await setDocumentVisibility(String(body.document_id || ""), body.visibility), 200, origin, requestId));
       }
       const documentId = String(body.document_id || "");
-      return jsonResponse(await retryDocument(documentId), 202, origin);
+      return finish(jsonResponse(await retryDocument(documentId), 202, origin, requestId));
     }
     if (action === "document") {
-      return await serveDocument(req, body, user);
+      return finish(await serveDocument(req, body, user, requestId));
     }
     if (action === "book_details") {
-      return jsonResponse(await getBookDetails(String(body.document_id || ""), user), 200, origin);
+      return finish(jsonResponse(await getBookDetails(String(body.document_id || ""), user), 200, origin, requestId));
     }
     if (action !== "search") {
-      return jsonResponse({ success: false, error: "Unsupported library action." }, 400, origin);
+      return finish(jsonResponse({ success: false, error: "Unsupported library action.", category: "invalid_request" }, 400, origin, requestId));
     }
-    return jsonResponse(await searchLibrary(body, user), 200, origin);
+    return finish(jsonResponse(await searchLibrary(body, user), 200, origin, requestId));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const status = /super admin|permission to access/i.test(message)
-      ? 403
-      : /authentication|required|invalid or expired|session|user could not be verified/i.test(message)
-        ? 401
-        : 400;
-    console.error("Msofi library request failed:", message);
-    return jsonResponse({ success: false, results: [], error: message }, status, origin);
+    const category = /configuration error|not configured|configuration is unavailable|configuration is incomplete|configuration must|required for authentication|SUPABASE_URL|MEBV_SUPABASE|GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON|GEMINI_API_KEY/i.test(message)
+      ? "configuration"
+      : /super admin|permission to access/i.test(message)
+        ? "permission"
+        : /authentication required|authentication is not configured|invalid or expired|session|user could not be verified/i.test(message)
+          ? "authentication"
+          : /google drive|drive file|service.account|google token/i.test(message)
+            ? "google_drive"
+            : /database|catalog|library search failed|unable to (?:retrieve|load|update|queue|verify|check|store|remove|publish|read|reset|retry|complete|find|hide)|supabase|indexing job/i.test(message)
+              ? "database"
+              : /valid .*identifier|enter a topic|unsupported library action|not available|not found|not supported|too many pages|limited to/i.test(message)
+                ? "invalid_request"
+                : "internal";
+    const status = category === "configuration" ? 503
+      : category === "authentication" ? 401
+        : category === "permission" ? 403
+          : category === "invalid_request" ? 400
+            : category === "database" || category === "google_drive" ? 502
+              : 500;
+    console.error(JSON.stringify({
+      event: category === "database" ? "msofi_library_database_failed"
+        : category === "google_drive" ? "msofi_library_drive_failed"
+          : "msofi_library_request_failed",
+      request_id: requestId,
+      method: req.method,
+      category,
+      status,
+      error: message,
+    }));
+    return finish(jsonResponse({ success: false, results: [], error: message, category, correlation_id: requestId }, status, origin, requestId));
   }
 });
