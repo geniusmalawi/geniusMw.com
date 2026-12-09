@@ -15,7 +15,7 @@ export const ENV = {
     // Platform Identity Configurations
     PLATFORM_NAME: "Msofi AI",
     PLATFORM_SLOGAN: "Connecting Malawi. Empowering Every Dream.",
-    VERSION: "2026.1.11",
+    VERSION: "2026.1.13",
 
     // Central Helpdesk Contact Anchors
     SUPPORT_EMAIL: "geniusmalawi2026@gmail.com",

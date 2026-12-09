@@ -21,6 +21,7 @@ const ALLOWED_ORIGINS = new Set([
   "http://localhost:5500",
   "https://geniusmalawi.com",
   "https://www.geniusmalawi.com",
+  "https://geniusmw-com.pages.dev",
 ]);
 
 const supabaseAdmin = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
@@ -127,6 +128,35 @@ function getDriveFileId(rawUrl: unknown) {
   }
 }
 
+function catalogText(value: unknown): string {
+  if (typeof value === "string" || typeof value === "number") return String(value).trim();
+  if (Array.isArray(value)) return value.map(catalogText).filter(Boolean).join(", ");
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return catalogText(record.name || record.title || record.full_name);
+  }
+  return "";
+}
+
+function firstCatalogValue(record: Record<string, unknown>, keys: string[]) {
+  for (const key of keys) {
+    const value = catalogText(record[key]);
+    if (value) return value;
+  }
+  return "";
+}
+
+function safeCatalogUrl(value: unknown) {
+  const raw = catalogText(value);
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 function normalizeCatalogRecord(record: Record<string, unknown>) {
   const url = String(
     record.download_url || record.file_url || record.fileUrl || record.url || record.external_url || "",
@@ -146,6 +176,8 @@ function normalizeCatalogRecord(record: Record<string, unknown>) {
           : statusValue === "draft" || statusValue === "private"
             ? "private"
             : null;
+  const rawYear = firstCatalogValue(record, ["publication_year", "published_year", "year"]);
+  const publicationYear = Number.parseInt(rawYear, 10);
   return {
     source_book_id: record.id == null ? null : String(record.id),
     source_catalog_updated_at: record.updated_at || record.created_at || null,
@@ -155,6 +187,14 @@ function normalizeCatalogRecord(record: Record<string, unknown>) {
     subject: String(record.subject || record.category || "").trim().slice(0, 160),
     level: String(record.class || record.form || record.level || "").trim().slice(0, 100),
     category: String(record.category || record.type || "Library").trim().slice(0, 100),
+    author: firstCatalogValue(record, ["author", "authors", "written_by", "writer"]).slice(0, 500) || null,
+    cover_url: safeCatalogUrl(firstCatalogValue(record, ["cover_url", "cover_image_url", "cover_image", "thumbnail_url", "image_url"])),
+    publisher: firstCatalogValue(record, ["publisher", "publishing_house"]).slice(0, 300) || null,
+    publication_year: Number.isInteger(publicationYear) && publicationYear >= 1000 && publicationYear <= new Date().getFullYear() + 1
+      ? publicationYear
+      : null,
+    license: firstCatalogValue(record, ["license", "license_name"]).slice(0, 500) || null,
+    source_url: safeCatalogUrl(firstCatalogValue(record, ["source_url", "source_link", "official_url"])),
     visibility,
   };
 }
@@ -662,6 +702,8 @@ async function saveIndexedRevision(
     source_modified_at: metadata.modifiedTime || null,
     source_checksum: sourceHash || null,
     mime_type: String(metadata.mimeType || ""),
+    file_name: String(metadata.name || document.title).slice(0, 500),
+    file_size: Number.isFinite(Number(metadata.size)) ? Number(metadata.size) : null,
     section_count: rows.length,
     indexed_at: new Date().toISOString(),
     status: "indexed",
@@ -701,6 +743,9 @@ async function processIndexJob(job: Record<string, unknown>) {
   ) {
     const { data: unchanged, error: unchangedError } = await client.from("library_documents").update({
       status: "indexed",
+      mime_type: String(metadata.mimeType || ""),
+      file_name: String(metadata.name || document.title).slice(0, 500),
+      file_size: Number.isFinite(Number(metadata.size)) ? Number(metadata.size) : null,
       error_message: null,
       updated_at: new Date().toISOString(),
     }).eq("id", document.id).eq("drive_file_id", document.drive_file_id).select("id").maybeSingle();
@@ -843,6 +888,22 @@ async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedU
     p_limit: 5,
   });
   if (error) throw new Error(`Library search failed: ${error.message}`);
+  const supportedMimeTypes = new Set([
+    "application/pdf",
+    "text/plain",
+    "text/markdown",
+    "application/vnd.google-apps.document",
+    "application/vnd.google-apps.presentation",
+    "application/vnd.google-apps.spreadsheet",
+  ]);
+  const previewMimeTypes = new Set([
+    "application/pdf",
+    "text/plain",
+    "text/markdown",
+    "application/vnd.google-apps.document",
+    "application/vnd.google-apps.presentation",
+    "application/vnd.google-apps.spreadsheet",
+  ]);
   return {
     success: true,
     source: "indexed_document_content",
@@ -855,6 +916,18 @@ async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedU
       subject: row.subject,
       level: row.level,
       category: row.category,
+      author: row.author || "",
+      cover_url: safeCatalogUrl(row.cover_url),
+      publisher: row.publisher || "",
+      publication_year: row.publication_year || null,
+      license: row.license || "",
+      source_url: safeCatalogUrl(row.source_url),
+      file_name: row.file_name || "",
+      file_size: row.file_size == null ? null : Number(row.file_size),
+      mime_type: row.mime_type || "",
+      file_format: String(row.mime_type || "").replace("application/vnd.google-apps.", "Google ").replace("application/", "").replace("text/", "").toUpperCase(),
+      downloadable: supportedMimeTypes.has(String(row.mime_type || "")),
+      preview_available: previewMimeTypes.has(String(row.mime_type || "")),
       page_number: row.page_number,
       section_number: row.section_number,
       excerpt: row.excerpt,
@@ -863,6 +936,55 @@ async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedU
     })),
     count: (data || []).length,
     ...(embeddingWarning ? { warning: `Semantic matching was unavailable; results use text matching. ${embeddingWarning}` } : {}),
+  };
+}
+
+async function getBookDetails(documentId: string, user: AuthenticatedUser) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(documentId)) {
+    throw new Error("A valid book identifier is required.");
+  }
+  const { data, error } = await getServiceClient()
+    .from("library_documents")
+    .select("id, title, description, subject, level, category, author, cover_url, publisher, publication_year, license, source_url, file_name, file_size, mime_type, visibility, status, drive_file_id")
+    .eq("id", documentId)
+    .maybeSingle();
+  if (error) throw new Error(`Unable to retrieve the selected book: ${error.message}`);
+  if (!data || data.status !== "indexed") throw new Error("The selected book is no longer available in the library.");
+  if (data.visibility !== "public") await requireSuperAdmin(user);
+
+  const metadata = await getDriveMetadata(data.drive_file_id);
+  const mimeType = String(metadata.mimeType || data.mime_type || "");
+  const supportedMimeTypes = new Set([
+    "application/pdf",
+    "text/plain",
+    "text/markdown",
+    "application/vnd.google-apps.document",
+    "application/vnd.google-apps.presentation",
+    "application/vnd.google-apps.spreadsheet",
+  ]);
+  return {
+    success: true,
+    book: {
+      id: data.id,
+      title: data.title,
+      description: data.description || "",
+      subject: data.subject || "",
+      level: data.level || "",
+      category: data.category || "Library",
+      author: data.author || "",
+      cover_url: safeCatalogUrl(data.cover_url),
+      publisher: data.publisher || "",
+      publication_year: data.publication_year || null,
+      license: data.license || "",
+      source_url: safeCatalogUrl(data.source_url),
+      file_name: String(metadata.name || data.file_name || data.title).slice(0, 500),
+      file_size: metadata.size == null ? (data.file_size == null ? null : Number(data.file_size)) : Number(metadata.size),
+      mime_type: mimeType,
+      file_format: mimeType.replace("application/vnd.google-apps.", "Google ").replace("application/", "").replace("text/", "").toUpperCase(),
+      downloadable: supportedMimeTypes.has(mimeType),
+      preview_available: supportedMimeTypes.has(mimeType),
+      source: "MEBV Library",
+    },
   };
 }
 
@@ -898,6 +1020,59 @@ async function listIndexStatus() {
   if (documents.error) throw new Error(`Unable to load indexed documents: ${documents.error.message}`);
   if (jobs.error) throw new Error(`Unable to load indexing jobs: ${jobs.error.message}`);
   return { success: true, documents: documents.data || [], jobs: jobs.data || [] };
+}
+
+async function checkLibraryHealth(requestId: string) {
+  const index: { configured: boolean; reachable: boolean; category?: string } = {
+    configured: Boolean(supabaseAdmin),
+    reachable: false,
+  };
+  const catalog: { configured: boolean; reachable: boolean; category?: string } = {
+    configured: Boolean(mebvClient),
+    reachable: false,
+  };
+
+  if (supabaseAdmin) {
+    const { error } = await getServiceClient().from("library_documents").select("id").limit(1);
+    index.reachable = !error;
+    if (error) {
+      index.category = "database_unavailable";
+      console.error(JSON.stringify({
+        event: "msofi_library_health_failed",
+        request_id: requestId,
+        provider: "msofi_library_index",
+        status: error.code || null,
+        category: index.category,
+      }));
+    }
+  } else {
+    index.category = "not_configured";
+  }
+  if (mebvClient) {
+    const { error } = await mebvClient.from("books").select("id").limit(1);
+    catalog.reachable = !error;
+    if (error) {
+      catalog.category = "database_unavailable";
+      console.error(JSON.stringify({
+        event: "msofi_library_health_failed",
+        request_id: requestId,
+        provider: "mebv_catalog",
+        status: error.code || null,
+        category: catalog.category,
+      }));
+    }
+  } else {
+    catalog.category = "not_configured";
+  }
+  return {
+    success: true,
+    correlation_id: requestId,
+    health: {
+      reachable: index.reachable && catalog.reachable,
+      index,
+      catalog,
+    },
+  };
 }
 
 async function retryDocument(documentId: string) {
@@ -945,11 +1120,14 @@ async function setDocumentVisibility(documentId: string, visibility: unknown) {
 }
 
 function safeFilename(value: string) {
-  return value.replace(/[\\/:*?"<>|\r\n]/g, "_").slice(0, 160) || "library-document";
+  return value.replace(/[\\/:*?"<>|\r\n]/g, "_").trim().slice(0, 240) || "library-document";
 }
 
 async function serveDocument(req: Request, body: Record<string, unknown>, user: AuthenticatedUser) {
   const documentId = String(body.document_id || "");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(documentId)) {
+    throw new Error("A valid document identifier is required.");
+  }
   const { data, error } = await getServiceClient()
     .from("library_documents")
     .select("id, drive_file_id, title, visibility, status")
@@ -993,12 +1171,17 @@ async function serveDocument(req: Request, body: Record<string, unknown>, user: 
   }
 
   const disposition = body.download === true ? "attachment" : "inline";
+  const filename = safeFilename(String(metadata.name || data.title));
+  const outputFilename = extension && !filename.toLowerCase().endsWith(extension.toLowerCase())
+    ? `${filename}${extension}`
+    : filename;
+  const asciiFilename = outputFilename.replace(/[^\x20-\x7E]/g, "_");
   return new Response(fileBytes, {
     status: 200,
     headers: {
       ...corsHeaders(req.headers.get("origin")),
       "Content-Type": responseMimeType,
-      "Content-Disposition": `${disposition}; filename="${safeFilename(String(metadata.name || data.title))}${extension}"`,
+      "Content-Disposition": `${disposition}; filename="${asciiFilename}"; filename*=UTF-8''${encodeURIComponent(outputFilename)}`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     },
@@ -1006,6 +1189,10 @@ async function serveDocument(req: Request, body: Record<string, unknown>, user: 
 }
 
 serve(async (req) => {
+  const forwardedRequestId = req.headers.get("x-correlation-id") || "";
+  const requestId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(forwardedRequestId)
+    ? forwardedRequestId
+    : crypto.randomUUID();
   const origin = req.headers.get("origin");
   if (req.method === "OPTIONS") return new Response("ok", { status: 204, headers: corsHeaders(origin) });
   if (req.method !== "POST") return jsonResponse({ success: false, error: "Method not allowed." }, 405, origin);
@@ -1015,6 +1202,11 @@ serve(async (req) => {
     const user = await authenticate(req);
     const body = await req.json();
     const action = String(body.action || "search");
+
+    if (action === "health") {
+      await requireSuperAdmin(user);
+      return jsonResponse(await checkLibraryHealth(requestId), 200, origin);
+    }
 
     if (action === "sync_catalog" || action === "list_status" || action === "retry_document" || action === "set_visibility") {
       await requireSuperAdmin(user);
@@ -1028,6 +1220,9 @@ serve(async (req) => {
     }
     if (action === "document") {
       return await serveDocument(req, body, user);
+    }
+    if (action === "book_details") {
+      return jsonResponse(await getBookDetails(String(body.document_id || ""), user), 200, origin);
     }
     if (action !== "search") {
       return jsonResponse({ success: false, error: "Unsupported library action." }, 400, origin);

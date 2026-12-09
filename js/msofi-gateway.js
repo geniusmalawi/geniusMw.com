@@ -30,7 +30,7 @@ function detectLibraryIntent(message) {
     const levelMatch = text.match(/\b(?:form|class)\s*(1|2|3|4|one|two|three|four)\b/i);
     const level = levelMatch ? levelMatch[0].replace(/\s+/g, ' ').trim() : '';
     const subjects = [
-        'business studies', 'computer studies', 'social studies',
+        'business studies', 'computer science', 'computer studies', 'social studies',
         'biology', 'chemistry', 'physics', 'mathematics', 'maths',
         'english', 'agriculture', 'geography', 'history', 'nursing'
     ];
@@ -72,7 +72,9 @@ async function searchMebvLibrary(query, context = {}) {
             results: data.results,
             query: normalizedQuery,
             source: data.source || 'indexed_document_content',
-            warning: data.warning || ''
+            warning: data.warning
+                ? 'Results use text matching because semantic ranking is temporarily unavailable.'
+                : ''
         };
     } catch (error) {
         console.error('Msofi indexed library search failed:', error?.message || error);
