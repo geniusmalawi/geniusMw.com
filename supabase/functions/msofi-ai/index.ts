@@ -14,12 +14,17 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { embedTexts, toVectorLiteral } from "../_shared/library_embeddings.ts";
 import {
+  buildGeminiGenerateContentRequest,
   DEFAULT_GEMINI_FALLBACK_MODELS,
   DEFAULT_GEMINI_MODEL,
   discoverVerifiedGeminiModels,
   getGeminiModelCandidates,
+  prioritizeGeminiModelCandidates,
   runGeminiWithFallback,
+  sanitizeGeminiProviderError,
+  type GeminiContent,
   type GeminiFailureCategory,
+  type GeminiProviderError,
 } from "../_shared/gemini_provider.ts";
 
 type GroundedLibraryContext = {
@@ -46,8 +51,8 @@ const corsHeaders = {
  */
 async function tryGeminiModel(
   modelName: string,
-  contents: any[], 
-  systemInstructionText: string, 
+  contents: GeminiContent[],
+  systemInstructionText: string,
   apiKey: string,
   signal: AbortSignal,
 ) {
@@ -58,22 +63,14 @@ async function tryGeminiModel(
       "Content-Type": "application/json",
       "x-goog-api-key": apiKey,
     },
-    body: JSON.stringify({
-      contents: contents,
-      systemInstruction: {
-        parts: [{ text: systemInstructionText }]
-      },
-      generationConfig: {
-        temperature: 0.7
-      }
-    }),
+    body: JSON.stringify(buildGeminiGenerateContentRequest(contents, systemInstructionText)),
     signal,
   });
 }
 
 async function tryGeminiStreamModel(
   modelName: string,
-  contents: any[],
+  contents: GeminiContent[],
   systemInstructionText: string,
   apiKey: string,
   signal: AbortSignal,
@@ -88,13 +85,7 @@ async function tryGeminiStreamModel(
       "Content-Type": "application/json",
       "x-goog-api-key": apiKey,
     },
-    body: JSON.stringify({
-      contents,
-      systemInstruction: {
-        parts: [{ text: systemInstructionText }],
-      },
-      generationConfig: { temperature: 0.7 },
-    }),
+    body: JSON.stringify(buildGeminiGenerateContentRequest(contents, systemInstructionText)),
     signal,
   });
 }
@@ -109,17 +100,22 @@ async function getConfiguredGeminiModels(apiKey: string) {
   const verified = await discoverVerifiedGeminiModels(apiKey);
 
   if (!verified.length) {
-    if (configured.length) return configured;
-    throw new Error("No Gemini models could be verified for this API key. Configure GEMINI_MODEL with an accessible model identifier.");
+    throw new Error("No eligible text-generation Gemini models could be verified for this API key.");
   }
 
-  const configuredVerified = configured.filter((model) => verified.includes(model));
-  const remaining = verified.filter((model) => !model.includes("pro") && !configuredVerified.includes(model));
-  return [...new Set([
-    ...configuredVerified,
-    ...remaining,
-    ...verified,
-  ])].slice(0, 6);
+  const configuredVerified = configured.filter((model) =>
+    verified.some((candidate) => candidate.toLowerCase() === model.toLowerCase())
+  );
+  const rejectedPreferences = configured.filter((model) => !configuredVerified.includes(model));
+  if (rejectedPreferences.length) {
+    console.warn(JSON.stringify({
+      event: "gemini_chat_model_preference_unavailable",
+      provider: "google_gemini",
+      category: "model_not_eligible_or_unavailable",
+      models: rejectedPreferences,
+    }));
+  }
+  return prioritizeGeminiModelCandidates(verified, configuredVerified, 6);
 }
 
 function getGeminiFailureMessage(category: GeminiFailureCategory) {
@@ -131,23 +127,49 @@ function getGeminiFailureMessage(category: GeminiFailureCategory) {
     case "permission":
       return "Gemini denied API access. An administrator must check API enablement, billing, key restrictions, and model access.";
     case "invalid_request":
-      return "Gemini rejected this request as invalid. Try a shorter or simpler request.";
+    case "invalid_request_configuration":
+      return "Msofi AI could not process this request because its Gemini request configuration is invalid. The issue has been recorded.";
+    case "unsupported_model_parameter":
+      return "Msofi AI's selected Gemini model does not support one of its configured generation settings. The issue has been recorded.";
+    case "invalid_conversation_history":
+      return "Msofi AI could not process this conversation history. Start a new conversation and try again.";
+    case "invalid_tool_declaration":
+      return "Msofi AI's tool configuration was rejected by Gemini. The issue has been recorded.";
+    case "input_token_limit":
+      return "This request exceeds the selected Gemini model's input token limit. Remove some conversation history or attached content and try again.";
     case "model_unavailable":
       return "No configured Gemini model is available. An administrator must update the model configuration.";
     case "rate_limit":
       return "Gemini is rate-limiting requests. Please wait a moment and try again.";
+    case "quota_exhaustion":
+      return "Gemini models are temporarily out of quota. Please try again after the quota reset.";
     case "timeout":
       return "Gemini did not respond before the request timed out. Please try again.";
+    case "internal_provider_error":
+      return "Gemini encountered an internal error. Please try again shortly.";
+    case "temporary_provider_failure":
+      return "Gemini is temporarily unavailable. Please try again shortly.";
     default:
       return "Gemini is temporarily unavailable. Please try again shortly.";
   }
 }
 
 function getGeminiFailureStatus(category: GeminiFailureCategory) {
-  if (category === "invalid_request") return 400;
-  if (category === "rate_limit") return 429;
+  if (
+    category === "invalid_request" ||
+    category === "invalid_request_configuration" ||
+    category === "unsupported_model_parameter" ||
+    category === "invalid_conversation_history" ||
+    category === "invalid_tool_declaration" ||
+    category === "input_token_limit"
+  ) return 400;
+  if (category === "authentication") return 401;
+  if (category === "permission") return 403;
+  if (category === "model_unavailable") return 404;
+  if (category === "rate_limit" || category === "quota_exhaustion") return 429;
   if (category === "timeout") return 504;
-  if (category === "authentication" || category === "permission") return 502;
+  if (category === "internal_provider_error") return 500;
+  if (category === "temporary_provider_failure") return 503;
   return 503;
 }
 
@@ -157,14 +179,25 @@ function geminiFailureResponse(
   message = getGeminiFailureMessage(category),
   upstreamStatus: number | null = null,
   model: string | null = null,
+  diagnostics: {
+    providerError?: GeminiProviderError;
+    apiEndpoint?: string;
+    privateText?: string;
+    cooldownUntil?: string;
+  } = {},
 ) {
   console.error(JSON.stringify({
     event: "gemini_request_failed",
     request_id: requestId,
     provider: "google_gemini",
     model,
+    api_endpoint: diagnostics.apiEndpoint || null,
     upstream_status: upstreamStatus,
     category,
+    cooldown_until: diagnostics.cooldownUntil || null,
+    ...(diagnostics.providerError
+      ? { provider_error: sanitizeGeminiProviderError(diagnostics.providerError, diagnostics.privateText) }
+      : {}),
   }));
   return new Response(JSON.stringify({
     success: false,
@@ -172,6 +205,9 @@ function geminiFailureResponse(
     category,
     upstream_status: upstreamStatus,
     model,
+    api_endpoint: diagnostics.apiEndpoint || null,
+    ...(diagnostics.providerError ? { provider_error: diagnostics.providerError } : {}),
+    cooldown_until: diagnostics.cooldownUntil || null,
     correlation_id: requestId,
   }), {
     status: getGeminiFailureStatus(category),
@@ -179,7 +215,14 @@ function geminiFailureResponse(
       ...corsHeaders,
       "Content-Type": "application/json",
       "X-Correlation-ID": requestId,
-      ...(category === "rate_limit" ? { "Retry-After": "5" } : {}),
+      ...(category === "rate_limit" || category === "quota_exhaustion"
+        ? {
+          "Retry-After": String(Math.max(
+            1,
+            Math.ceil((Date.parse(diagnostics.cooldownUntil || "") - Date.now()) / 1_000) || 5,
+          )),
+        }
+        : {}),
     },
   });
 }
@@ -328,8 +371,12 @@ async function probeGeminiModels(models: string[], apiKey: string, requestId: st
         request_id: requestId,
         provider: "google_gemini",
         model: failure.model,
+        api_endpoint: `https://generativelanguage.googleapis.com/v1beta/models/${failure.model}:generateContent`,
         status: failure.status,
         category: failure.category,
+        ...(failure.providerError
+          ? { provider_error: sanitizeGeminiProviderError(failure.providerError, "Reply with OK.") }
+          : {}),
       })),
     },
   );
@@ -415,7 +462,16 @@ async function runHealthCheck(
       : await probeGeminiModels(models.slice(0, 1), apiKey, requestId);
   const fallbackBlocked = !apiKey ||
     Boolean(modelConfigurationError) ||
-    ["authentication", "permission", "invalid_request"].includes(primary.category);
+    [
+      "authentication",
+      "permission",
+      "invalid_request",
+      "invalid_request_configuration",
+      "unsupported_model_parameter",
+      "invalid_conversation_history",
+      "invalid_tool_declaration",
+      "input_token_limit",
+    ].includes(primary.category);
   const fallback = !apiKey
     ? { available: false, tested: false, category: "missing_api_key" }
     : modelConfigurationError
@@ -549,8 +605,19 @@ serve(async (req) => {
     }
 
     const prompt = String(body.prompt || body.message || "").trim();
-    const conversation = body.conversation || [];
+    const conversation = body.conversation ?? [];
     const filePath = typeof body.file_path === "string" ? body.file_path : "";
+
+    if (
+      !Array.isArray(conversation) ||
+      conversation.some((msg) =>
+        !msg ||
+        !["assistant", "model", "user"].includes(msg.role) ||
+        typeof msg.content !== "string"
+      )
+    ) {
+      return geminiFailureResponse("invalid_conversation_history", requestId);
+    }
 
     if (!apiKey) {
       return geminiFailureResponse(
@@ -624,10 +691,15 @@ serve(async (req) => {
     }
 
     // Map conversation array history cleanly to Gemini roles
-    const contents = [];
+    const contents: GeminiContent[] = [];
     if (Array.isArray(conversation) && conversation.length > 0) {
       for (const msg of conversation) {
-        if (msg && msg.role && msg.content) {
+        if (
+          msg &&
+          (msg.role === "assistant" || msg.role === "model" || msg.role === "user") &&
+          typeof msg.content === "string" &&
+          msg.content.length > 0
+        ) {
           const roleMapping = msg.role === "assistant" || msg.role === "model" ? "model" : "user";
           contents.push({
             role: roleMapping,
@@ -695,19 +767,34 @@ serve(async (req) => {
           request_id: requestId,
           provider: "google_gemini",
           model: failure.model,
+          api_endpoint: `https://generativelanguage.googleapis.com/v1beta/models/${failure.model}:${isStreaming ? "streamGenerateContent" : "generateContent"}`,
           status: failure.status,
           category: failure.category,
+          ...(failure.providerError
+            ? { provider_error: sanitizeGeminiProviderError(failure.providerError, userPrompt) }
+            : {}),
+          cooldown_until: failure.cooldownUntil || null,
         })),
       },
     );
 
     if (!modelAttempt.response || !modelAttempt.model) {
+      const failedModel = modelAttempt.failure?.model ?? null;
+      const apiEndpoint = failedModel
+        ? `https://generativelanguage.googleapis.com/v1beta/models/${failedModel}:${isStreaming ? "streamGenerateContent" : "generateContent"}`
+        : null;
       return geminiFailureResponse(
         modelAttempt.failure?.category || "provider_unavailable",
         requestId,
         getGeminiFailureMessage(modelAttempt.failure?.category || "provider_unavailable"),
         modelAttempt.failure?.status ?? null,
-        modelAttempt.failure?.model ?? null,
+        failedModel,
+        {
+          providerError: modelAttempt.failure?.providerError,
+          apiEndpoint: apiEndpoint || undefined,
+          privateText: userPrompt,
+          cooldownUntil: modelAttempt.failure?.cooldownUntil,
+        },
       );
     }
 

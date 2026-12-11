@@ -9,6 +9,7 @@
 
 import { supabase, authAPI, storageAPI, validateFile, subscribeToProfileUpdates } from './supabase.js';
 import { detectLibraryIntent, detectSupplementaryBookIntent, searchMebvLibrary, escapeHtml } from './msofi-gateway.js?v=2026.12.10';
+import { readGeminiEventStream } from './gemini-stream.js';
 import { ENV } from './env.js';
 
 const DEBUG = false;
@@ -3972,48 +3973,6 @@ function appendMessageBubble(sender, text, isCode = false, anchorBubble = null, 
 
     if (shouldScroll) scrollMessagesViewport(true);
     return bubble;
-}
-
-async function readGeminiEventStream(response, onChunk) {
-    if (!response.body?.getReader) {
-        throw new Error('The browser could not read the streamed AI response.');
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    const readEvent = (line) => {
-        if (!line.startsWith('data:')) return;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === '[DONE]') return;
-
-        let eventData;
-        try {
-            eventData = JSON.parse(payload);
-        } catch {
-            return;
-        }
-        if (eventData.error?.message || eventData.error) {
-            throw new Error(eventData.error?.message || String(eventData.error));
-        }
-
-        const text = (eventData.candidates || [])
-            .flatMap((candidate) => candidate.content?.parts || [])
-            .map((part) => part.text || '')
-            .join('');
-        if (text) onChunk(text);
-    };
-
-    while (true) {
-        const { done, value } = await reader.read();
-        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
-        const lines = buffer.split(/\r?\n/);
-        buffer = lines.pop() || '';
-        lines.forEach(readEvent);
-        if (done) break;
-    }
-    if (buffer.trim()) readEvent(buffer.trim());
 }
 
 /**
