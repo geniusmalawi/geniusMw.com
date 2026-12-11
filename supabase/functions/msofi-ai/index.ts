@@ -206,7 +206,9 @@ function geminiFailureResponse(
     upstream_status: upstreamStatus,
     model,
     api_endpoint: diagnostics.apiEndpoint || null,
-    ...(diagnostics.providerError ? { provider_error: diagnostics.providerError } : {}),
+    ...(diagnostics.providerError
+      ? { provider_error: sanitizeGeminiProviderError(diagnostics.providerError, diagnostics.privateText) }
+      : {}),
     cooldown_until: diagnostics.cooldownUntil || null,
     correlation_id: requestId,
   }), {
