@@ -50,6 +50,12 @@ test("discovers general chat models and excludes TTS, embedding, image-only, and
       outputModalities: ["IMAGE"],
     },
     {
+      name: "models/gemini-2.5-flash-audio",
+      description: "General-purpose text and audio generation",
+      supportedGenerationMethods: ["generateContent"],
+      outputModalities: ["TEXT", "AUDIO"],
+    },
+    {
       name: "models/gemini-3.6-flash",
       description: "Text generation model",
       supportedGenerationMethods: ["generateContent"],
@@ -96,6 +102,17 @@ test("uses a configured preference only when it is present in verified chat cand
     supportedGenerationMethods: ["generateContent"],
     outputModalities: ["AUDIO"],
   }), false);
+  assert.equal(isEligibleGeminiChatModel({
+    name: "models/gemini-2.5-flash-audio",
+    supportedGenerationMethods: ["generateContent"],
+    outputModalities: ["TEXT", "AUDIO"],
+  }), false);
+  assert.equal(isEligibleGeminiChatModel({
+    name: "models/gemini-2.5-flash",
+    description: "General-purpose text model with audio understanding",
+    supportedGenerationMethods: ["generateContent"],
+    outputModalities: ["TEXT"],
+  }), true);
 });
 
 test("does not retry or fall back after invalid Gemini credentials", async () => {

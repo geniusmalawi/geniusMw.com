@@ -220,6 +220,8 @@ export function isEligibleGeminiChatModel(model: GeminiModelMetadata): boolean {
   ).toUpperCase();
   if (
     /(?:^|[-_\s])(?:tts|embedding|embed|live)(?:[-_\s]|$)|text[- ]to[- ]speech|speech[- ](?:generation|synthesis)|embedding[- ]only/.test(`${modelIdentity} ${modelDescription}`) ||
+    /(?:^|[-_\s])audio(?:[-_\s]|$)/.test(modelIdentity) ||
+    /audio[- ](?:only|generation|output)|generates audio/i.test(modelDescription) ||
     model.retired === true ||
     model.available === false ||
     ["RETIRED", "DEPRECATED", "DISABLED", "UNAVAILABLE"].includes(modelStage) ||
@@ -232,8 +234,8 @@ export function isEligibleGeminiChatModel(model: GeminiModelMetadata): boolean {
   if (outputModalities) return outputModalities.includes("text");
 
   if (
-    /(?:^|[-_\s])(?:audio|image|nano[- ]banana)(?:[-_\s]|$)/.test(modelIdentity) ||
-    /audio[- ]only|audio[- ]generation|image[- ]only|image[- ]generation/.test(modelDescription)
+    /(?:^|[-_\s])(?:image|nano[- ]banana)(?:[-_\s]|$)/.test(modelIdentity) ||
+    /image[- ]only|image[- ]generation/.test(modelDescription)
   ) {
     return false;
   }
