@@ -125,19 +125,24 @@
                 <div class="section-toolbar">
                     <div>
                         <h2>Msofi Library Index</h2>
-                        <p>Keep the existing MEBV Google Drive catalog searchable by document content. New and changed files are indexed in the background.</p>
+                        <p>MEBV remains the primary catalog. The configured Google Drive folders are searched as a fallback and indexed without replacing MEBV records.</p>
                     </div>
                     <div class="section-toolbar-actions">
                         <button id="library-index-refresh" class="btn-secondary" type="button">Refresh status</button>
-                        <button id="library-index-sync" class="btn-primary" type="button">Sync Google Drive catalog</button>
+                        <button id="library-index-sync" class="btn-secondary" type="button">Sync MEBV catalog</button>
+                        <button id="library-drive-folder-sync" class="btn-primary" type="button">Check &amp; sync Drive folders</button>
                     </div>
                 </div>
                 <div class="luxury-card library-index-notice">
-                    <strong>Drive access</strong>
-                    <p>Private source files stay private. The configured Google service account must be granted access to each file. Documents remain private until a Super Admin publishes them to Msofi search.</p>
+                    <strong>Google Drive folder access</strong>
+                    <p>Each configured folder is checked with the existing read-only service account. Inaccessible folders retain their actual permission error; successful folders continue indexing independently.</p>
                     <p id="library-index-feedback" role="status" aria-live="polite"></p>
                 </div>
                 <div id="library-index-summary" class="metrics-grid" aria-live="polite"></div>
+                <div class="luxury-card">
+                    <h3>Configured Drive folders</h3>
+                    <div id="library-drive-folder-status" class="library-index-list" aria-live="polite"></div>
+                </div>
                 <div class="luxury-card">
                     <h3>Catalog documents</h3>
                     <div id="library-index-documents" class="library-index-list" aria-live="polite"></div>

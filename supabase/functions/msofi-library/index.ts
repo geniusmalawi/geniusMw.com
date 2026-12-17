@@ -1,6 +1,13 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { embedTexts, toVectorLiteral } from "../_shared/library_embeddings.ts";
 import { cleanQuery, extractBookSearchTerms } from "../_shared/msofi-search-terms.mjs";
+import {
+  deduplicateDriveBooks,
+  isSupportedDriveBook,
+  listGoogleDriveFolderTree,
+  parseGoogleDriveBookFolderIds,
+  rankDriveBook,
+} from "../_shared/msofi-drive-library.mjs";
 
 const VECTOR_DIMENSIONS = 768;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -57,6 +64,7 @@ type LibraryDocument = {
   id: string;
   drive_file_id: string;
   title: string;
+  source_provider: "mebv" | "google_drive";
   visibility: "public" | "private";
   current_revision: string | null;
   status: string;
@@ -376,17 +384,67 @@ async function driveRequest(fileId: string, exportMimeType?: string) {
 async function getDriveMetadata(fileId: string) {
   const token = await getDriveAccessToken();
   const response = await fetch(
-    `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,modifiedTime,md5Checksum&supportsAllDrives=true`,
+    `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,description,modifiedTime,md5Checksum,parents,thumbnailLink,capabilities(canDownload)&supportsAllDrives=true`,
     { headers: { Authorization: `Bearer ${token}` } },
   );
   const payload = await response.json();
   if (!response.ok) {
     throw new Error(`Google Drive metadata lookup failed (${response.status}): ${payload.error?.message || "access denied"}`);
   }
-  if (Number(payload.size || 0) > MAX_FILE_BYTES) {
-    throw new Error("This document is larger than the 25 MB indexing limit.");
-  }
   return payload;
+}
+
+function canDownloadDriveFile(metadata: Record<string, unknown>) {
+  const capabilities = metadata.capabilities;
+  return !(
+    capabilities &&
+    typeof capabilities === "object" &&
+    "canDownload" in capabilities &&
+    capabilities.canDownload === false
+  );
+}
+
+function getConfiguredDriveFolderIds() {
+  const rawIds = Deno.env.get("GOOGLE_DRIVE_BOOK_FOLDER_IDS") || "";
+  try {
+    return parseGoogleDriveBookFolderIds(rawIds);
+  } catch (error) {
+    throw new Error(`Configuration error: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function listDriveFolderPage(folderId: string, pageToken = "") {
+  const token = await getDriveAccessToken();
+  const params = new URLSearchParams({
+    q: `'${folderId}' in parents and trashed = false`,
+    pageSize: "1000",
+    orderBy: "name",
+    supportsAllDrives: "true",
+    includeItemsFromAllDrives: "true",
+    fields: "nextPageToken,files(id,name,mimeType,size,description,modifiedTime,md5Checksum,parents,thumbnailLink,capabilities(canDownload))",
+  });
+  if (pageToken) params.set("pageToken", pageToken);
+  const response = await fetch(`${DRIVE_API}/files?${params.toString()}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const payload = await response.json();
+  if (!response.ok) {
+    throw new Error(`Google Drive folder listing failed (${response.status}): ${payload.error?.message || "access denied"}`);
+  }
+  return payload as { nextPageToken?: string; files?: Array<Record<string, unknown>> };
+}
+
+async function fetchDriveFileResponse(fileId: string, exportMimeType = "", range = "") {
+  const token = await getDriveAccessToken();
+  const endpoint = exportMimeType
+    ? `${DRIVE_API}/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(exportMimeType)}`
+    : `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
+  return await fetch(endpoint, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(range && !exportMimeType ? { Range: range } : {}),
+    },
+  });
 }
 
 function csvToRows(csv: string) {
@@ -440,6 +498,63 @@ function splitIntoSections(text: string, pageNumber: number | null): DocumentSec
   return sections;
 }
 
+function decodeHtmlText(value: string) {
+  return value
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;|&#39;/gi, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(Number.parseInt(code, 16)));
+}
+
+function resolveEpubPath(basePath: string, href: string) {
+  const cleanHref = decodeURIComponent(href.split(/[?#]/, 1)[0]);
+  const parts = `${basePath}/${cleanHref}`.split("/");
+  const resolved: string[] = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") resolved.pop();
+    else resolved.push(part);
+  }
+  return resolved.join("/");
+}
+
+async function extractEpubSections(bytes: Uint8Array) {
+  const { unzipSync } = await import("npm:fflate@0.8.2");
+  const archive = unzipSync(bytes);
+  const decoder = new TextDecoder();
+  const readText = (path: string) => archive[path] ? decoder.decode(archive[path]) : "";
+  const container = readText("META-INF/container.xml");
+  const packagePath = container.match(/<rootfile\b[^>]*\bfull-path=["']([^"']+)["']/i)?.[1] || "";
+  const packageXml = readText(packagePath);
+  const packageDirectory = packagePath.includes("/") ? packagePath.slice(0, packagePath.lastIndexOf("/")) : "";
+  const manifest = new Map<string, string>();
+  for (const item of packageXml.matchAll(/<item\b([^>]*)\/?>/gi)) {
+    const id = item[1].match(/\bid=["']([^"']+)["']/i)?.[1];
+    const href = item[1].match(/\bhref=["']([^"']+)["']/i)?.[1];
+    const mediaType = item[1].match(/\bmedia-type=["']([^"']+)["']/i)?.[1] || "";
+    if (id && href && /application\/xhtml\+xml|text\/html/i.test(mediaType)) {
+      manifest.set(id, resolveEpubPath(packageDirectory, href));
+    }
+  }
+  const spineIds = [...packageXml.matchAll(/<itemref\b[^>]*\bidref=["']([^"']+)["']/gi)]
+    .map((item) => item[1]);
+  const orderedPaths = spineIds.map((id) => manifest.get(id)).filter((path): path is string => Boolean(path));
+  const htmlPaths = orderedPaths.length
+    ? orderedPaths
+    : Object.keys(archive).filter((path) => /\.(?:xhtml|html?)$/i.test(path)).sort();
+  const text = htmlPaths.map((path) =>
+    decodeHtmlText(readText(path)
+      .replace(/<(?:script|style|svg)\b[^>]*>[\s\S]*?<\/(?:script|style|svg)\s*>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " "))
+  ).filter(Boolean);
+  return text.flatMap((page) => splitIntoSections(page, null));
+}
+
 async function extractPdfSections(bytes: Uint8Array) {
   const pdfjs = await import("npm:pdfjs-dist@4.10.38/legacy/build/pdf.mjs");
   const pdf = await pdfjs.getDocument({ data: bytes, disableWorker: true, useWorkerFetch: false }).promise;
@@ -449,6 +564,8 @@ async function extractPdfSections(bytes: Uint8Array) {
 
   const pageTexts: Array<{ pageNumber: number; text: string }> = [];
   const missingTextPages: number[] = [];
+  const metadata = await pdf.getMetadata().catch(() => null);
+  const documentInfo = (metadata?.info || {}) as Record<string, unknown>;
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
     const page = await pdf.getPage(pageNumber);
     const textContent = await page.getTextContent();
@@ -466,9 +583,14 @@ async function extractPdfSections(bytes: Uint8Array) {
     const extractedPages = await extractScannedPdfWithGemini(bytes, pdf.numPages, missingTextPages);
     ocrPages = new Map(extractedPages.map((page) => [page.pageNumber!, page.text]));
   }
-  return pageTexts.flatMap((page) =>
-    splitIntoSections(page.text || ocrPages.get(page.pageNumber) || "", page.pageNumber)
-  );
+  return {
+    sections: pageTexts.flatMap((page) =>
+      splitIntoSections(page.text || ocrPages.get(page.pageNumber) || "", page.pageNumber)
+    ),
+    title: String(documentInfo.Title || "").trim(),
+    subject: String(documentInfo.Subject || "").trim(),
+    author: String(documentInfo.Author || "").trim(),
+  };
 }
 
 async function extractScannedPdfWithGemini(
@@ -534,9 +656,24 @@ async function extractDocumentSections(fileId: string, metadata: Record<string, 
   if (mimeType === "application/vnd.google-apps.spreadsheet") exportMimeType = "text/csv";
   const { bytes } = await driveRequest(fileId, exportMimeType);
   let sections: DocumentSection[] = [];
+  let extractedMetadata: Record<string, string> = {};
 
   if (mimeType === "application/pdf" || exportMimeType === "application/pdf") {
-    sections = await extractPdfSections(bytes);
+    const extractedPdf = await extractPdfSections(bytes);
+    sections = extractedPdf.sections;
+    extractedMetadata = {
+      ...(extractedPdf.title ? { bookTitle: extractedPdf.title } : {}),
+      ...(extractedPdf.subject ? { bookSubject: extractedPdf.subject } : {}),
+      ...(extractedPdf.author ? { bookAuthor: extractedPdf.author } : {}),
+    };
+  } else if (mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+    const mammoth = await import("npm:mammoth@1.9.0");
+    const raw = await mammoth.default.extractRawText({
+      arrayBuffer: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+    });
+    sections = splitIntoSections(String(raw.value || ""), null);
+  } else if (mimeType === "application/epub+zip") {
+    sections = await extractEpubSections(bytes);
   } else if (mimeType === "application/vnd.google-apps.spreadsheet" || exportMimeType === "text/csv") {
     const rows = csvToRows(new TextDecoder().decode(bytes));
     sections = rows.map((row, index) => ({
@@ -550,7 +687,7 @@ async function extractDocumentSections(fileId: string, metadata: Record<string, 
   ) {
     sections = splitIntoSections(new TextDecoder().decode(bytes), null);
   } else {
-    throw new Error(`Unsupported document type for indexing: ${mimeType || "unknown MIME type"}. Use PDF or Google Docs, Slides, or Sheets.`);
+    throw new Error(`Unsupported document type for indexing: ${mimeType || "unknown MIME type"}.`);
   }
 
   const totalChars = sections.reduce((total, section) => total + section.text.length, 0);
@@ -560,7 +697,7 @@ async function extractDocumentSections(fileId: string, metadata: Record<string, 
   if (totalChars > MAX_EXTRACTED_CHARS) {
     throw new Error("Extracted text exceeds the 1.5 MB indexing limit.");
   }
-  return { bytes, sections };
+  return { bytes, sections, extractedMetadata };
 }
 
 async function listCatalogBooks() {
@@ -591,6 +728,190 @@ async function enqueueIndexJob(documentId: string) {
     status: "queued",
   });
   if (error && error.code !== "23505") throw new Error(`Unable to queue document indexing: ${error.message}`);
+}
+
+async function saveGoogleDriveBook(file: Record<string, unknown>, rootFolderId: string) {
+  const client = getServiceClient();
+  const fileId = String(file.id || "");
+  const fileName = String(file.name || "Untitled book").slice(0, 500);
+  const mimeType = String(file.mimeType || "");
+  const modifiedAt = String(file.modifiedTime || "") || null;
+  const checksum = String(file.md5Checksum || "") || null;
+  const { data: existing, error: lookupError } = await client.from("library_documents")
+    .select("id, source_book_id, source_provider, source_modified_at, source_checksum, title, description, mime_type, file_size, status, visibility")
+    .eq("drive_file_id", fileId)
+    .maybeSingle();
+  if (lookupError) throw new Error(`Unable to look up Google Drive book ${fileName}: ${lookupError.message}`);
+
+  if (existing?.source_book_id || (existing && existing.source_provider !== "google_drive")) {
+    return null;
+  }
+  const row = {
+    source_provider: "google_drive",
+    source_folder_id: rootFolderId,
+    parent_folder_id: Array.isArray(file.parents) ? String(file.parents[0] || rootFolderId) : rootFolderId,
+    drive_file_id: fileId,
+    title: fileName,
+    description: String(file.description || "").slice(0, 4000),
+    subject: "",
+    category: "Google Drive",
+    mime_type: mimeType,
+    file_name: fileName,
+    file_size: Number.isFinite(Number(file.size)) ? Number(file.size) : null,
+    thumbnail_url: typeof file.thumbnailLink === "string" ? file.thumbnailLink : null,
+    can_download: canDownloadDriveFile(file),
+    visibility: "public",
+    updated_at: new Date().toISOString(),
+  };
+  let documentId: string;
+  let needsIndex = !existing;
+  if (existing) {
+    const changed = String(existing.source_modified_at || "") !== String(modifiedAt || "") ||
+      String(existing.source_checksum || "") !== String(checksum || "");
+    const { data, error } = await client.from("library_documents")
+      .update({
+        ...row,
+        visibility: existing.visibility,
+        ...(!changed ? { source_modified_at: modifiedAt, source_checksum: checksum } : {}),
+        ...(changed ? { status: "queued", error_message: null } : {}),
+      })
+      .eq("id", existing.id)
+      .eq("source_provider", "google_drive")
+      .is("source_book_id", null)
+      .select("id")
+      .maybeSingle();
+    if (error) throw new Error(`Unable to refresh Google Drive book ${fileName}: ${error.message}`);
+    if (!data) return null;
+    documentId = data.id;
+    needsIndex = changed;
+  } else {
+    const { data, error } = await client.from("library_documents")
+      .insert({ ...row, source_modified_at: modifiedAt, source_checksum: checksum, status: "queued" })
+      .select("id")
+      .single();
+    if (error?.code === "23505") {
+      const { data: raced, error: raceError } = await client.from("library_documents")
+        .select("id, source_book_id, source_provider")
+        .eq("drive_file_id", fileId)
+        .maybeSingle();
+      if (raceError) throw new Error(`Unable to verify concurrent Google Drive book ${fileName}: ${raceError.message}`);
+      if (!raced || raced.source_book_id || raced.source_provider !== "google_drive") return null;
+      documentId = raced.id;
+    } else {
+      if (error) throw new Error(`Unable to register Google Drive book ${fileName}: ${error.message}`);
+      documentId = data.id;
+    }
+  }
+  if (needsIndex) await enqueueIndexJob(documentId);
+  return {
+    id: documentId,
+    document_id: documentId,
+    drive_file_id: fileId,
+    title: fileName,
+    description: row.description,
+    subject: row.subject,
+    category: row.category,
+    mime_type: mimeType,
+    file_name: fileName,
+    file_size: row.file_size,
+    thumbnail_url: row.thumbnail_url,
+    can_download: row.can_download,
+    status: existing?.status || "queued",
+    source_provider: "google_drive",
+  };
+}
+
+async function syncGoogleDriveFolders(
+  options: { searchValues?: string[]; author?: string; includeAll?: boolean } = {},
+) {
+  const client = getServiceClient();
+  const folderIds = getConfiguredDriveFolderIds();
+  const matchingBooks: Array<Record<string, unknown>> = [];
+  const folderResults: Array<Record<string, unknown>> = [];
+  const { data: indexCounts, error: indexCountError } = await client
+    .from("library_drive_folder_index_counts")
+    .select("folder_id, status, document_count");
+  if (indexCountError) throw new Error(`Unable to read Google Drive folder indexing state: ${indexCountError.message}`);
+  const countsByFolder = new Map<string, Record<string, number>>();
+  for (const row of indexCounts || []) {
+    const folderCounts = countsByFolder.get(row.folder_id) || {};
+    folderCounts[row.status] = Number(row.document_count) || 0;
+    countsByFolder.set(row.folder_id, folderCounts);
+  }
+  for (const folderId of folderIds) {
+    let accessStatus = "connected";
+    let discoveredFiles = 0;
+    let supportedFiles = 0;
+    let errorMessage: string | null = null;
+    const supportedFilesForIndex: Array<Record<string, unknown>> = [];
+    try {
+      const rootMetadata = await getDriveMetadata(folderId);
+      if (rootMetadata.mimeType !== "application/vnd.google-apps.folder") {
+        throw new Error(`Google Drive folder check failed: ${folderId} is not a folder.`);
+      }
+      const discovered = await listGoogleDriveFolderTree(folderId, listDriveFolderPage);
+      discoveredFiles = discovered.length;
+      supportedFilesForIndex.push(...discovered.filter((file) => isSupportedDriveBook(file.mimeType)));
+      supportedFiles = supportedFilesForIndex.length;
+
+      for (const file of supportedFilesForIndex) {
+        const score = options.searchValues?.length
+          ? rankDriveBook(file, options.searchValues, options.author || "")
+          : 0;
+        if (options.includeAll || score > 0) {
+          const registered = await saveGoogleDriveBook(file, folderId);
+          if (registered && score > 0) matchingBooks.push({ ...registered, relevance: score });
+        }
+      }
+    } catch (error) {
+      errorMessage = error instanceof Error ? error.message : String(error);
+      accessStatus = /(?:403|404|permission|access denied|not authorized)/i.test(errorMessage)
+        ? "inaccessible"
+        : discoveredFiles || supportedFiles ? "partial" : "error";
+      console.error(JSON.stringify({
+        event: "msofi_drive_folder_sync_failed",
+        folder_id: folderId,
+        access_status: accessStatus,
+        error: errorMessage,
+      }));
+    }
+
+    const indexingCounts = countsByFolder.get(folderId) || {};
+    const indexingStatus = (indexingCounts.failed || 0) > 0
+      ? "errors"
+      : (indexingCounts.queued || 0) + (indexingCounts.processing || 0) > 0
+        ? "indexing"
+        : (indexingCounts.indexed || 0) >= supportedFiles
+          ? "complete"
+          : (indexingCounts.indexed || 0) > 0
+            ? "partial"
+            : "not_started";
+    const statusRow = {
+      folder_id: folderId,
+      access_status: accessStatus,
+      discovered_file_count: discoveredFiles,
+      supported_file_count: supportedFiles,
+      indexed_file_count: indexingCounts.indexed || 0,
+      queued_file_count: (indexingCounts.queued || 0) + (indexingCounts.processing || 0),
+      failed_file_count: indexingCounts.failed || 0,
+      indexing_status: indexingStatus,
+      most_recent_sync: new Date().toISOString(),
+      error_message: errorMessage,
+      updated_at: new Date().toISOString(),
+    };
+    const { error: statusError } = await client.from("library_drive_folder_syncs")
+      .upsert(statusRow, { onConflict: "folder_id" });
+    if (statusError) throw new Error(`Unable to record Google Drive folder status: ${statusError.message}`);
+    folderResults.push(statusRow);
+  }
+  return {
+    success: true,
+    configured_folders: folderIds.length,
+    connected_folders: folderResults.filter((folder) => folder.access_status === "connected").length,
+    inaccessible_folders: folderResults.filter((folder) => folder.access_status === "inaccessible").length,
+    folder_results: folderResults,
+    matching_books: deduplicateDriveBooks(matchingBooks),
+  };
 }
 
 async function syncCatalog() {
@@ -770,6 +1091,11 @@ async function saveIndexedRevision(
     source_checksum: sourceHash || null,
     mime_type: String(metadata.mimeType || ""),
     file_name: String(metadata.name || document.title).slice(0, 500),
+    ...(document.source_provider === "google_drive" ? {
+      title: String(metadata.bookTitle || metadata.name || document.title).slice(0, 300),
+      ...(metadata.bookSubject ? { subject: String(metadata.bookSubject).slice(0, 160) } : {}),
+      ...(metadata.bookAuthor ? { author: String(metadata.bookAuthor).slice(0, 500) } : {}),
+    } : {}),
     file_size: Number.isFinite(Number(metadata.size)) ? Number(metadata.size) : null,
     section_count: rows.length,
     indexed_at: new Date().toISOString(),
@@ -795,10 +1121,18 @@ async function processIndexJob(job: Record<string, unknown>) {
   if (job.job_type === "sync_catalog") {
     return await syncCatalog();
   }
+  if (job.job_type === "sync_drive_folders") {
+    const result = await syncGoogleDriveFolders({ includeAll: true });
+    return {
+      configured_folders: result.configured_folders,
+      connected_folders: result.connected_folders,
+      inaccessible_folders: result.inaccessible_folders,
+    };
+  }
 
   const { data: document, error } = await client
     .from("library_documents")
-    .select("id, drive_file_id, title, visibility, current_revision, status, source_modified_at, source_checksum")
+    .select("id, drive_file_id, title, source_provider, visibility, current_revision, status, source_modified_at, source_checksum")
     .eq("id", job.document_id)
     .single();
   if (error || !document) throw new Error(`Unable to load the queued document: ${error?.message || "not found"}`);
@@ -820,8 +1154,8 @@ async function processIndexJob(job: Record<string, unknown>) {
     if (!unchanged) throw new Error("The catalog source changed during indexing. Queue the document again.");
     return { document_id: document.id, title: document.title, unchanged: true };
   }
-  const { bytes, sections } = await extractDocumentSections(document.drive_file_id, metadata);
-  await saveIndexedRevision(document as LibraryDocument, metadata, sections, bytes);
+  const { bytes, sections, extractedMetadata } = await extractDocumentSections(document.drive_file_id, metadata);
+  await saveIndexedRevision(document as LibraryDocument, { ...metadata, ...extractedMetadata }, sections, bytes);
   return { document_id: document.id, title: document.title, sections: sections.length };
 }
 
@@ -943,18 +1277,22 @@ function getLibrarySearchValues(value: unknown) {
 function mapLibraryBook(row: Record<string, unknown>, fromContentIndex = false) {
   const documentId = String(row.document_id || row.id || "");
   const mimeType = String(row.mime_type || "");
-  const supportedMimeTypes = new Set([
+  const downloadable = isSupportedDriveBook(mimeType) && row.can_download !== false;
+  const previewAvailable = new Set([
     "application/pdf",
     "text/plain",
     "text/markdown",
     "application/vnd.google-apps.document",
     "application/vnd.google-apps.presentation",
     "application/vnd.google-apps.spreadsheet",
-  ]);
+  ]).has(mimeType);
+  const sourceProvider = String(row.source_provider || "mebv");
   return {
     id: documentId,
     document_id: documentId,
+    drive_file_id: row.drive_file_id || null,
     source_book_id: row.source_book_id || null,
+    source_provider: sourceProvider,
     title: row.title || "",
     description: row.description || "",
     subject: row.subject || "",
@@ -968,17 +1306,19 @@ function mapLibraryBook(row: Record<string, unknown>, fromContentIndex = false) 
     source_url: safeCatalogUrl(row.source_url),
     file_name: row.file_name || "",
     file_size: row.file_size == null ? null : Number(row.file_size),
+    thumbnail_url: safeCatalogUrl(row.thumbnail_url),
+    parent_folder_id: row.parent_folder_id || null,
     mime_type: mimeType,
     file_format: mimeType.replace("application/vnd.google-apps.", "Google ").replace("application/", "").replace("text/", "").toUpperCase(),
-    downloadable: supportedMimeTypes.has(mimeType),
-    preview_available: supportedMimeTypes.has(mimeType),
+    downloadable,
+    preview_available: previewAvailable,
     ...(fromContentIndex ? {
       page_number: row.page_number,
       section_number: row.section_number,
       excerpt: row.excerpt,
     } : {}),
     relevance: Number(row.relevance) || 0,
-    source: "MEBV Library document",
+    source: sourceProvider === "google_drive" ? "Google Drive book library" : "MEBV Library document",
   };
 }
 
@@ -1020,7 +1360,7 @@ async function searchMetadataBooks(searchValues: string[], author: string) {
   );
   const { data, error } = await getServiceClient()
     .from("library_documents")
-    .select("id, source_book_id, title, description, subject, level, category, author, cover_url, publisher, publication_year, license, source_url, file_name, file_size, mime_type")
+    .select("id, source_book_id, source_provider, drive_file_id, title, description, subject, level, category, author, cover_url, publisher, publication_year, license, source_url, file_name, file_size, mime_type, thumbnail_url, parent_folder_id, can_download")
     .eq("visibility", "public")
     .eq("status", "indexed")
     .or(filters.join(","))
@@ -1132,55 +1472,89 @@ async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedU
   let contentIndexIssue: string | null = null;
   if (error) {
     const message = `Library content search failed: ${error.message}`;
-    const missingIndex = isMissingLibraryIndexError(error.message);
-    if (!missingIndex) throw new LibraryServiceError(message, "database", 502);
     contentIndexIssue = message;
+    console.error("Msofi content search unavailable; trying other configured library sources:", error.message);
   }
 
   const contentRows = (data || []) as Array<Record<string, unknown>>;
-  const sourceBookIds = new Map<string, unknown>();
+  const sourceDocuments = new Map<string, Record<string, unknown>>();
   const contentDocumentIds = contentRows
     .map((row) => String(row.document_id || row.id || ""))
     .filter(Boolean);
   if (contentDocumentIds.length) {
     const { data: sourceRecords, error: sourceRecordsError } = await getServiceClient()
       .from("library_documents")
-      .select("id, source_book_id")
+      .select("id, source_book_id, source_provider, drive_file_id, can_download, thumbnail_url, parent_folder_id")
       .in("id", contentDocumentIds);
     if (sourceRecordsError) {
-      throw new LibraryServiceError(`Unable to map content matches to source books: ${sourceRecordsError.message}`, "database", 502);
-    }
-    for (const record of sourceRecords || []) {
-      sourceBookIds.set(String(record.id), record.source_book_id);
+      contentIndexIssue = `Unable to map content matches to source books: ${sourceRecordsError.message}`;
+      console.error("Msofi content result metadata lookup failed:", sourceRecordsError.message);
+    } else {
+      for (const record of sourceRecords || []) {
+        sourceDocuments.set(String(record.id), record);
+      }
     }
   }
   const contentResults = contentRows.map((row) => {
     const result = mapLibraryBook(row, true);
+    const sourceDocument = sourceDocuments.get(String(result.document_id)) || {};
+    const sourceProvider = String(sourceDocument.source_provider || result.source_provider || "mebv");
     return {
       ...result,
-      source_book_id: sourceBookIds.get(String(result.document_id)) || null,
+      ...sourceDocument,
+      source_book_id: sourceDocument.source_book_id || null,
+      source_provider: sourceProvider,
+      source: sourceProvider === "google_drive" ? "Google Drive book library" : "MEBV Library document",
     };
   });
-  const metadataRows = await searchMetadataBooks(searchValues, author);
+  let metadataRows: Array<Record<string, unknown>> = [];
+  let metadataSearchIssue = "";
+  try {
+    metadataRows = await searchMetadataBooks(searchValues, author);
+  } catch (error) {
+    metadataSearchIssue = error instanceof Error ? error.message : String(error);
+    console.error("Msofi metadata search unavailable; trying configured Google Drive folders:", metadataSearchIssue);
+  }
   const metadataResults = metadataRows.map((row) => ({
     ...mapLibraryBook(row),
     relevance: rankMetadataBook(row, searchValues, author),
   }));
-  if (contentIndexIssue && !metadataResults.length) {
-    throw new LibraryServiceError(contentIndexIssue, "missing_index", 503);
+  let driveResults: Array<Record<string, unknown>> = [];
+  let driveSearchIssue = "";
+  if (!documentId) {
+    try {
+      const driveSearch = await syncGoogleDriveFolders({ searchValues, author });
+      driveResults = driveSearch.matching_books.map((book) => ({
+        ...mapLibraryBook(book),
+        relevance: Number(book.relevance) || 0,
+      }));
+    } catch (error) {
+      driveSearchIssue = error instanceof Error ? error.message : String(error);
+      console.error("Msofi configured Google Drive search failed:", driveSearchIssue);
+    }
   }
   const byDocumentId = new Map<string, Record<string, unknown>>();
-  for (const result of [...contentResults, ...metadataResults]) {
-    const documentKey = String(result.document_id || "");
+  const byDriveFileId = new Set<string>();
+  for (const result of [...contentResults, ...metadataResults, ...driveResults]) {
+    const documentKey = String(result.document_id || result.id || "");
     if (!documentKey) continue;
+    const driveFileId = String(result.drive_file_id || "");
+    if (driveFileId && byDriveFileId.has(driveFileId)) continue;
+    if (driveFileId) byDriveFileId.add(driveFileId);
     const existing = byDocumentId.get(documentKey);
     byDocumentId.set(documentKey, existing
       ? { ...existing, ...result, excerpt: result.excerpt || existing.excerpt, relevance: Math.max(Number(existing.relevance) || 0, Number(result.relevance) || 0) }
       : result);
   }
   const results = [...byDocumentId.values()]
-    .sort((left, right) => (Number(right.relevance) || 0) - (Number(left.relevance) || 0))
+    .sort((left, right) => {
+      const sourcePriority = (String(right.source_provider || "") === "mebv" ? 1 : 0) -
+        (String(left.source_provider || "") === "mebv" ? 1 : 0);
+      return sourcePriority || (Number(right.relevance) || 0) - (Number(left.relevance) || 0);
+    })
     .slice(0, 5);
+  const hasMebvResults = results.some((result) => String(result.source_provider || "") !== "google_drive");
+  const hasDriveResults = results.some((result) => String(result.source_provider || "") === "google_drive");
   const diagnostics = {
     layers: [
       ...(contentIndexIssue
@@ -1189,9 +1563,11 @@ async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedU
           ? ["semantic_and_full_text"]
           : ["semantic_and_full_text_no_matches"]),
       ...(metadataResults.length ? ["metadata"] : ["metadata_no_matches"]),
+      ...(driveResults.length ? ["google_drive"] : ["google_drive_no_matches"]),
     ],
     indexed_content_matches: contentResults.length,
     metadata_matches: metadataResults.length,
+    google_drive_matches: driveResults.length,
   };
   let searchState = "complete";
   if (!results.length) {
@@ -1220,20 +1596,31 @@ async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedU
 
   return {
     success: true,
-    source: contentResults.length && metadataResults.length
+    source: hasMebvResults && hasDriveResults
+      ? "mebv+google_drive"
+      : hasMebvResults && contentResults.length && metadataResults.length
       ? "indexed_document_content+metadata"
-      : contentResults.length
+      : hasMebvResults && contentResults.length
         ? "indexed_document_content"
-        : metadataResults.length
+        : hasMebvResults && metadataResults.length
           ? "library_metadata"
-          : "indexed_document_content+metadata",
+          : hasDriveResults
+            ? "google_drive"
+            : "indexed_document_content+metadata",
     query,
     original_query: originalQuery,
     search_state: searchState,
     diagnostics,
     results,
     count: results.length,
-    ...(contentIndexIssue ? { warning: "The content search index is unavailable; results were found through library metadata." } : {}),
+    ...(metadataSearchIssue || driveSearchIssue
+      ? { warning: results.length
+        ? "Some book sources could not be checked; successful results are shown."
+        : "One or more book sources could not be checked." }
+      : {}),
+    ...(contentIndexIssue ? { warning: results.length
+      ? "The content search index is unavailable; successful metadata and Drive results are shown."
+      : "The content search index is currently unavailable." } : {}),
     ...(embeddingWarning && !contentIndexIssue ? { warning: `Semantic matching was unavailable; results use text matching. ${embeddingWarning}` } : {}),
   };
 }
@@ -1244,23 +1631,27 @@ async function getBookDetails(documentId: string, user: AuthenticatedUser) {
   }
   const { data, error } = await getServiceClient()
     .from("library_documents")
-    .select("id, title, description, subject, level, category, author, cover_url, publisher, publication_year, license, source_url, file_name, file_size, mime_type, visibility, status, drive_file_id")
+    .select("id, title, description, subject, level, category, author, cover_url, publisher, publication_year, license, source_url, file_name, file_size, mime_type, visibility, status, drive_file_id, source_provider, thumbnail_url, parent_folder_id, can_download")
     .eq("id", documentId)
     .maybeSingle();
   if (error) throw new Error(`Unable to retrieve the selected book: ${error.message}`);
-  if (!data || data.status !== "indexed") throw new Error("The selected book is no longer available in the library.");
+  if (!data || (data.status !== "indexed" && data.source_provider !== "google_drive")) {
+    throw new Error("The selected book is no longer available in the library.");
+  }
   if (data.visibility !== "public") await requireSuperAdmin(user);
 
   const metadata = await getDriveMetadata(data.drive_file_id);
   const mimeType = String(metadata.mimeType || data.mime_type || "");
-  const supportedMimeTypes = new Set([
+  const downloadable = isSupportedDriveBook(mimeType) && data.can_download !== false &&
+    canDownloadDriveFile(metadata);
+  const previewAvailable = new Set([
     "application/pdf",
     "text/plain",
     "text/markdown",
     "application/vnd.google-apps.document",
     "application/vnd.google-apps.presentation",
     "application/vnd.google-apps.spreadsheet",
-  ]);
+  ]).has(mimeType);
   return {
     success: true,
     book: {
@@ -1276,13 +1667,16 @@ async function getBookDetails(documentId: string, user: AuthenticatedUser) {
       publication_year: data.publication_year || null,
       license: data.license || "",
       source_url: safeCatalogUrl(data.source_url),
+      thumbnail_url: safeCatalogUrl(metadata.thumbnailLink || data.thumbnail_url),
+      parent_folder_id: Array.isArray(metadata.parents) ? metadata.parents[0] : data.parent_folder_id,
       file_name: String(metadata.name || data.file_name || data.title).slice(0, 500),
       file_size: metadata.size == null ? (data.file_size == null ? null : Number(data.file_size)) : Number(metadata.size),
       mime_type: mimeType,
       file_format: mimeType.replace("application/vnd.google-apps.", "Google ").replace("application/", "").replace("text/", "").toUpperCase(),
-      downloadable: supportedMimeTypes.has(mimeType),
-      preview_available: supportedMimeTypes.has(mimeType),
-      source: "MEBV Library",
+      downloadable,
+      preview_available: previewAvailable,
+      source_provider: data.source_provider || "mebv",
+      source: data.source_provider === "google_drive" ? "Google Drive book library" : "MEBV Library",
     },
   };
 }
@@ -1304,9 +1698,32 @@ async function enqueueCatalogSync() {
   return { success: true, queued: true, job_id: data.id, message: "Catalog sync queued. Documents will be indexed in the background." };
 }
 
+async function enqueueDriveFolderSync() {
+  getConfiguredDriveFolderIds();
+  await getDriveAccessToken();
+  const { data, error } = await getServiceClient().from("library_index_jobs")
+    .insert({ job_type: "sync_drive_folders", status: "queued" })
+    .select("id")
+    .single();
+  if (error) {
+    if (error.code === "23505") {
+      runQueueInBackground();
+      return { success: true, queued: false, message: "A Google Drive folder sync is already running." };
+    }
+    throw new Error(`Unable to queue the Google Drive folder sync: ${error.message}`);
+  }
+  runQueueInBackground();
+  return {
+    success: true,
+    queued: true,
+    job_id: data.id,
+    message: "Google Drive folder access checks and indexing have started in the background.",
+  };
+}
+
 async function listIndexStatus() {
   const client = getServiceClient();
-  const [documents, jobs] = await Promise.all([
+  const [documents, jobs, driveFolders, driveDocumentCounts] = await Promise.all([
     client.from("library_documents")
       .select("id, title, subject, level, category, visibility, status, section_count, indexed_at, updated_at, error_message")
       .order("updated_at", { ascending: false })
@@ -1315,14 +1732,80 @@ async function listIndexStatus() {
       .select("id, job_type, document_id, status, attempts, error_message, created_at, finished_at")
       .order("created_at", { ascending: false })
       .limit(30),
+    client.from("library_drive_folder_syncs")
+      .select("folder_id, access_status, discovered_file_count, supported_file_count, indexed_file_count, queued_file_count, failed_file_count, indexing_status, most_recent_sync, error_message")
+      .order("folder_id"),
+    client.from("library_drive_folder_index_counts")
+      .select("folder_id, status, document_count"),
   ]);
   if (documents.error) throw new Error(`Unable to load indexed documents: ${documents.error.message}`);
   if (jobs.error) throw new Error(`Unable to load indexing jobs: ${jobs.error.message}`);
-  return { success: true, documents: documents.data || [], jobs: jobs.data || [] };
+  if (driveFolders.error) throw new Error(`Unable to load Google Drive folder diagnostics: ${driveFolders.error.message}`);
+  if (driveDocumentCounts.error) throw new Error(`Unable to load Google Drive document indexing state: ${driveDocumentCounts.error.message}`);
+  const folderIds = getConfiguredDriveFolderIds();
+  const knownFolders = new Map((driveFolders.data || []).map((folder: Record<string, unknown>) => [String(folder.folder_id), folder]));
+  const currentCounts = new Map<string, Record<string, number>>();
+  for (const document of driveDocumentCounts.data || []) {
+    const folderId = String(document.folder_id || "");
+    if (!folderId) continue;
+    const counts = currentCounts.get(folderId) || {};
+    counts[String(document.status)] = Number(document.document_count) || 0;
+    currentCounts.set(folderId, counts);
+  }
+  const folders = folderIds.map((folderId) => {
+    const stored = knownFolders.get(folderId) || {
+    folder_id: folderId,
+    access_status: "not_tested",
+    discovered_file_count: 0,
+    supported_file_count: 0,
+    indexed_file_count: 0,
+    queued_file_count: 0,
+    failed_file_count: 0,
+    indexing_status: "not_started",
+    most_recent_sync: null,
+    error_message: null,
+    };
+    const counts = currentCounts.get(folderId) || {};
+    return {
+      ...stored,
+      indexed_file_count: counts.indexed || 0,
+      queued_file_count: (counts.queued || 0) + (counts.processing || 0),
+      failed_file_count: counts.failed || 0,
+      indexing_status: (counts.failed || 0) > 0
+        ? "errors"
+        : (counts.queued || 0) + (counts.processing || 0) > 0
+          ? "indexing"
+          : counts.indexed > 0
+            ? "complete"
+            : stored.indexing_status,
+    };
+  });
+  return { success: true, documents: documents.data || [], jobs: jobs.data || [], drive_folders: folders };
 }
 
 async function checkLibraryHealth(requestId: string) {
   const config = getRuntimeConfig();
+  const drive: {
+    configured: boolean;
+    reachable: boolean;
+    testedFolders: number;
+    connectedFolders: number;
+    inaccessibleFolders: number;
+    category?: string;
+  } = {
+    configured: Boolean(config.googleServiceAccountJson),
+    reachable: false,
+    testedFolders: 0,
+    connectedFolders: 0,
+    inaccessibleFolders: 0,
+  };
+  let folderIds: string[] = [];
+  try {
+    folderIds = getConfiguredDriveFolderIds();
+  } catch (error) {
+    drive.category = error instanceof Error ? error.message : String(error);
+    drive.configured = false;
+  }
   const index: { configured: boolean; reachable: boolean; category?: string } = {
     configured: Boolean(config.supabaseUrl && config.supabaseServiceRoleKey),
     reachable: false,
@@ -1364,13 +1847,37 @@ async function checkLibraryHealth(requestId: string) {
   } else {
     catalog.category = "not_configured";
   }
+  if (drive.configured && folderIds.length) {
+    const { data: folders, error } = await getServiceClient().from("library_drive_folder_syncs")
+      .select("folder_id, access_status")
+      .in("folder_id", folderIds);
+    if (error) {
+      drive.category = "folder_diagnostics_unavailable";
+    } else {
+      drive.testedFolders = (folders || []).filter((folder: { access_status: string }) =>
+        folder.access_status !== "not_tested"
+      ).length;
+      drive.connectedFolders = (folders || []).filter((folder: { access_status: string }) =>
+        folder.access_status === "connected" || folder.access_status === "partial"
+      ).length;
+      drive.inaccessibleFolders = (folders || []).filter((folder: { access_status: string }) =>
+        folder.access_status === "inaccessible"
+      ).length;
+      drive.reachable = drive.connectedFolders > 0;
+      if (!drive.testedFolders) drive.category = "not_tested";
+      else if (!drive.reachable) drive.category = "no_accessible_folders";
+    }
+  } else if (!drive.configured) {
+    drive.category = drive.category || "not_configured";
+  }
   return {
     success: true,
     correlation_id: requestId,
     health: {
-      reachable: index.reachable && catalog.reachable,
+      reachable: index.reachable && (catalog.reachable || drive.reachable),
       index,
       catalog,
+      google_drive: drive,
     },
   };
 }
@@ -1430,31 +1937,27 @@ async function serveDocument(req: Request, body: Record<string, unknown>, user: 
   }
   const { data, error } = await getServiceClient()
     .from("library_documents")
-    .select("id, drive_file_id, title, visibility, status")
+    .select("id, drive_file_id, title, visibility, status, source_provider, can_download")
     .eq("id", documentId)
     .maybeSingle();
   if (error) throw new Error(`Unable to verify document access: ${error.message}`);
-  if (!data || data.status !== "indexed") throw new Error("This document is not available.");
+  if (!data || (data.status !== "indexed" && data.source_provider !== "google_drive")) {
+    throw new Error("This document is not available.");
+  }
   if (data.visibility !== "public") {
     await requireSuperAdmin(user);
   }
 
   const metadata = await getDriveMetadata(data.drive_file_id);
   const mimeType = String(metadata.mimeType || "application/octet-stream");
-  const downloadableMimeTypes = new Set(["application/pdf", "text/plain", "text/markdown"]);
-  const supportedWorkspaceTypes = new Set([
-    "application/vnd.google-apps.document",
-    "application/vnd.google-apps.presentation",
-    "application/vnd.google-apps.spreadsheet",
-  ]);
-  if (!downloadableMimeTypes.has(mimeType) && !supportedWorkspaceTypes.has(mimeType)) {
+  if (!isSupportedDriveBook(mimeType) || data.can_download === false || !canDownloadDriveFile(metadata)) {
     throw new Error("Secure preview or download is not supported for this file type.");
   }
-  let fileBytes: Uint8Array;
   let responseMimeType = mimeType;
   let extension = "";
+  let exportType = "";
   if (mimeType.startsWith("application/vnd.google-apps.")) {
-    const exportType = mimeType.endsWith(".document")
+    exportType = mimeType.endsWith(".document")
       ? "application/pdf"
       : mimeType.endsWith(".presentation")
         ? "application/pdf"
@@ -1462,12 +1965,14 @@ async function serveDocument(req: Request, body: Record<string, unknown>, user: 
           ? "text/csv"
           : null;
     if (!exportType) throw new Error("Preview or download is not supported for this Google Drive file type.");
-    ({ bytes: fileBytes } = await driveRequest(data.drive_file_id, exportType));
     responseMimeType = exportType;
     extension = exportType === "application/pdf" ? ".pdf" : ".csv";
   } else {
-    ({ bytes: fileBytes } = await driveRequest(data.drive_file_id));
-    extension = mimeType === "application/pdf" ? ".pdf" : "";
+    extension = mimeType === "application/pdf" ? ".pdf"
+      : mimeType === "application/epub+zip" ? ".epub"
+        : mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ? ".docx"
+          : mimeType === "text/markdown" ? ".md"
+            : mimeType === "text/plain" ? ".txt" : "";
   }
 
   const disposition = body.download === true ? "attachment" : "inline";
@@ -1476,7 +1981,46 @@ async function serveDocument(req: Request, body: Record<string, unknown>, user: 
     ? `${filename}${extension}`
     : filename;
   const asciiFilename = outputFilename.replace(/[^\x20-\x7E]/g, "_");
-  const rangeHeader = body.download === true ? "" : (req.headers.get("range") || "");
+  const rangeHeader = body.download === true || mimeType !== "application/pdf" ? "" : (req.headers.get("range") || "");
+  if (!exportType) {
+    const driveResponse = await fetchDriveFileResponse(data.drive_file_id, "", rangeHeader);
+    if (driveResponse.status === 416) {
+      return new Response(null, {
+        status: 416,
+        headers: {
+          ...corsHeaders(req.headers.get("origin")),
+          "Content-Range": driveResponse.headers.get("content-range") || "bytes */*",
+          "Accept-Ranges": "bytes",
+          "Cache-Control": "private, no-store",
+          "X-Correlation-ID": requestId,
+        },
+      });
+    }
+    if (!driveResponse.ok) {
+      const details = await driveResponse.text().catch(() => "");
+      throw new Error(`Google Drive file download failed (${driveResponse.status}): ${details.slice(0, 240)}`);
+    }
+    return new Response(driveResponse.body, {
+      status: driveResponse.status,
+      headers: {
+        ...corsHeaders(req.headers.get("origin")),
+        "Content-Type": mimeType,
+        "Content-Disposition": `${disposition}; filename="${asciiFilename}"; filename*=UTF-8''${encodeURIComponent(outputFilename)}`,
+        "Accept-Ranges": mimeType === "application/pdf" ? "bytes" : "none",
+        ...(driveResponse.headers.get("content-length")
+          ? { "Content-Length": driveResponse.headers.get("content-length")! }
+          : {}),
+        ...(driveResponse.headers.get("content-range")
+          ? { "Content-Range": driveResponse.headers.get("content-range")! }
+          : {}),
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-Correlation-ID": requestId,
+      },
+    });
+  }
+
+  const { bytes: fileBytes } = await driveRequest(data.drive_file_id, exportType);
   const rangeMatch = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
   let status = 200;
   let outputBytes = fileBytes;
@@ -1562,9 +2106,15 @@ Deno.serve(async (req) => {
       return finish(jsonResponse(await checkLibraryHealth(requestId), 200, origin, requestId));
     }
 
-    if (action === "sync_catalog" || action === "list_status" || action === "retry_document" || action === "set_visibility") {
+    if (
+      action === "sync_catalog" || action === "sync_drive_folders" || action === "list_status" ||
+      action === "retry_document" || action === "set_visibility"
+    ) {
       await requireSuperAdmin(user);
       if (action === "sync_catalog") return finish(jsonResponse(await enqueueCatalogSync(), 202, origin, requestId));
+      if (action === "sync_drive_folders") {
+        return finish(jsonResponse(await enqueueDriveFolderSync(), 202, origin, requestId));
+      }
       if (action === "list_status") return finish(jsonResponse(await listIndexStatus(), 200, origin, requestId));
       if (action === "set_visibility") {
         return finish(jsonResponse(await setDocumentVisibility(String(body.document_id || ""), body.visibility), 200, origin, requestId));
@@ -1586,7 +2136,7 @@ Deno.serve(async (req) => {
     const message = error instanceof Error ? error.message : String(error);
     const category = error instanceof LibraryServiceError
       ? error.category
-      : /configuration error|not configured|configuration is unavailable|configuration is incomplete|configuration must|required for authentication|SUPABASE_URL|MEBV_SUPABASE|GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON|GEMINI_API_KEY/i.test(message)
+      : /configuration error|not configured|configuration is unavailable|configuration is incomplete|configuration must|required for authentication|SUPABASE_URL|MEBV_SUPABASE|GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON|GOOGLE_DRIVE_BOOK_FOLDER_IDS|GEMINI_API_KEY/i.test(message)
       ? "configuration"
       : /super admin|permission to access/i.test(message)
         ? "permission"

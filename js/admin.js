@@ -2501,9 +2501,11 @@ function renderLibraryIndexStatus(payload) {
     const summary = document.getElementById('library-index-summary');
     const documentsContainer = document.getElementById('library-index-documents');
     const jobsContainer = document.getElementById('library-index-jobs');
+    const foldersContainer = document.getElementById('library-drive-folder-status');
     const documents = Array.isArray(payload?.documents) ? payload.documents : [];
     const jobs = Array.isArray(payload?.jobs) ? payload.jobs : [];
-    if (!summary || !documentsContainer || !jobsContainer) return;
+    const folders = Array.isArray(payload?.drive_folders) ? payload.drive_folders : [];
+    if (!summary || !documentsContainer || !jobsContainer || !foldersContainer) return;
 
     const counts = documents.reduce((result, document) => {
         result[document.status] = (result[document.status] || 0) + 1;
@@ -2512,13 +2514,34 @@ function renderLibraryIndexStatus(payload) {
     summary.innerHTML = [
         ['Indexed', counts.indexed || 0],
         ['Queued', counts.queued || 0],
-        ['Failed', counts.failed || 0]
+        ['Failed', counts.failed || 0],
+        ['Drive folders connected', folders.filter((folder) => folder.access_status === 'connected').length],
+        ['Drive folders inaccessible', folders.filter((folder) => folder.access_status === 'inaccessible').length]
     ].map(([label, count]) => `
         <div class="luxury-card metric-card">
             <span>${escapeHtml(label)}</span>
             <strong>${Number(count)}</strong>
         </div>
     `).join('');
+
+    foldersContainer.innerHTML = folders.length ? folders.map((folder) => {
+        const lastSync = folder.most_recent_sync
+            ? new Date(folder.most_recent_sync).toLocaleString()
+            : 'Not tested';
+        const error = folder.error_message
+            ? `<p class="library-index-error">${escapeHtml(folder.error_message)}</p>`
+            : '';
+        return `
+            <article class="library-index-item">
+                <div class="library-index-item-main">
+                    <strong>${escapeHtml(folder.folder_id)}</strong>
+                    <span>Access: ${escapeHtml(folder.access_status)} · Indexing: ${escapeHtml(folder.indexing_status)}</span>
+                    <small>Discovered: ${Number(folder.discovered_file_count || 0)} · Supported books: ${Number(folder.supported_file_count || 0)} · Indexed: ${Number(folder.indexed_file_count || 0)} · Queued: ${Number(folder.queued_file_count || 0)} · Failed: ${Number(folder.failed_file_count || 0)} · Last sync: ${escapeHtml(lastSync)}</small>
+                    ${error}
+                </div>
+            </article>
+        `;
+    }).join('') : '<p class="library-index-empty">No configured Drive folders have been tested yet.</p>';
 
     documentsContainer.innerHTML = documents.length ? documents.map((document) => {
         const updatedAt = document.updated_at ? new Date(document.updated_at).toLocaleString() : 'Not available';
@@ -2547,7 +2570,7 @@ function renderLibraryIndexStatus(payload) {
     jobsContainer.innerHTML = jobs.length ? jobs.map((job) => `
         <article class="library-index-item library-index-job">
             <div class="library-index-item-main">
-                <strong>${escapeHtml(job.job_type === 'sync_catalog' ? 'Catalog sync' : 'Document indexing')}</strong>
+                <strong>${escapeHtml(job.job_type === 'sync_catalog' ? 'MEBV catalog sync' : job.job_type === 'sync_drive_folders' ? 'Google Drive folder sync' : 'Document indexing')}</strong>
                 <span>Status: ${escapeHtml(job.status)} · Attempts: ${Number(job.attempts || 0)}</span>
                 <small>${job.created_at ? escapeHtml(new Date(job.created_at).toLocaleString()) : ''}</small>
                 ${job.error_message ? `<p class="library-index-error">${escapeHtml(job.error_message)}</p>` : ''}
@@ -2570,6 +2593,7 @@ async function refreshMsofiLibraryStatus() {
 
 async function initializeMsofiLibraryIndexing() {
     const syncButton = document.getElementById('library-index-sync');
+    const driveSyncButton = document.getElementById('library-drive-folder-sync');
     const refreshButton = document.getElementById('library-index-refresh');
     const documentsContainer = document.getElementById('library-index-documents');
     if (!syncButton || !refreshButton || !documentsContainer) return;
@@ -2596,6 +2620,23 @@ async function initializeMsofiLibraryIndexing() {
             setLibraryIndexFeedback(err?.message || 'Unable to start the library catalog sync.', true);
         } finally {
             syncButton.disabled = false;
+        }
+    });
+
+    driveSyncButton?.addEventListener('click', async () => {
+        driveSyncButton.disabled = true;
+        setLibraryIndexFeedback('Checking access and synchronizing the configured Google Drive folders…');
+        try {
+            const result = await callMsofiLibraryAdmin({ action: 'sync_drive_folders' });
+            setLibraryIndexFeedback(result.message || 'Google Drive folder sync queued.');
+            await refreshMsofiLibraryStatus();
+            window.setTimeout(() => {
+                refreshMsofiLibraryStatus().catch((err) => setLibraryIndexFeedback(err?.message || 'Unable to refresh folder diagnostics.', true));
+            }, 2500);
+        } catch (err) {
+            setLibraryIndexFeedback(err?.message || 'Unable to start Google Drive folder synchronization.', true);
+        } finally {
+            driveSyncButton.disabled = false;
         }
     });
 

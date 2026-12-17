@@ -396,6 +396,12 @@ async function handleIndexedDocumentAction(documentId, suggestedName = '', actio
             const data = await response.blob();
             const previewType = data.type || mimeType || 'application/octet-stream';
             if (previewType !== 'application/pdf') {
+                const container = document.querySelector(
+                    `[data-library-inline-preview="${String(documentId).replace(/["\\\\]/g, '\\\\$&')}"]`
+                );
+                if (container) {
+                    container.textContent = 'An automatic PDF preview is not available for this format. Use Preview book or Download book to open it with a compatible reader.';
+                }
                 return false;
             }
 
@@ -471,8 +477,10 @@ async function handleIndexedDocumentAction(documentId, suggestedName = '', actio
                 .slice(0, 240) || 'Msofi-library-document';
             const extension = mimeType === 'application/pdf' ? '.pdf'
                 : mimeType === 'text/csv' ? '.csv'
-                    : mimeType === 'text/markdown' ? '.md'
-                        : mimeType === 'text/plain' ? '.txt' : '';
+                    : mimeType === 'application/epub+zip' ? '.epub'
+                        : mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ? '.docx'
+                            : mimeType === 'text/markdown' ? '.md'
+                                : mimeType === 'text/plain' ? '.txt' : '';
             const objectUrl = URL.createObjectURL(data);
             link.href = objectUrl;
             link.download = extension && !filename.toLowerCase().endsWith(extension) ? `${filename}${extension}` : filename;
@@ -3270,7 +3278,7 @@ function getRelatedLibrarySubjects(query) {
 
 function buildLibrarySelectionListHtml(results, query, warning = '') {
     if (!Array.isArray(results) || !results.length) {
-        return '<div class="msofi-library-results">No matching books with verified MEBV Library records were found.</div>';
+        return '<div class="msofi-library-results">No matching books with verified library records were found.</div>';
     }
 
     const cards = results.slice(0, 5).map((item, index) => {
@@ -3282,6 +3290,7 @@ function buildLibrarySelectionListHtml(results, query, warning = '') {
         const year = item?.publication_year ? escapeHtml(item.publication_year) : '';
         const publisher = escapeHtml(item?.publisher || '');
         const license = escapeHtml(item?.license || 'License details not listed');
+        const source = escapeHtml(item?.source || 'Verified library source');
         const fileName = String(item?.file_name || item?.title || 'Msofi-library-book');
         const sourceUrl = getSafeLibraryUrl(item?.source_url);
         const sourceLink = sourceUrl
@@ -3299,7 +3308,7 @@ function buildLibrarySelectionListHtml(results, query, warning = '') {
                         <span>${escapeHtml(item?.file_format || 'Format not listed')}</span>
                         <span>${escapeHtml(formatBookFileSize(item?.file_size))}</span>
                     </div>
-                    <p class="msofi-book-license">Source: MEBV Library · ${license}</p>
+                    <p class="msofi-book-license">Source: ${source} · ${license}</p>
                     ${buildBookActions(item, title, fileName)}
                     ${sourceLink}
                 </div>
@@ -3317,7 +3326,7 @@ function buildLibrarySelectionListHtml(results, query, warning = '') {
         ).join('')}</div>`
         : '';
     return `<div class="msofi-library-results">
-        <div class="msofi-library-results-intro">Verified MEBV Library matches for “${escapeHtml(query || 'your search')}”. Select Preview or Download, or reply with a number or title.</div>
+        <div class="msofi-library-results-intro">Verified library matches for “${escapeHtml(query || 'your search')}”. Select a book to open its preview automatically, or reply with a number or title.</div>
         ${warningMarkup}${cards}${relatedMarkup}
     </div>`;
 }
@@ -3332,6 +3341,7 @@ function buildLibrarySelectionResultHtml(item, isRecommendation = false) {
     const year = item?.publication_year ? escapeHtml(item.publication_year) : '';
     const publisher = escapeHtml(item?.publisher || '');
     const license = escapeHtml(item?.license || 'License details not listed');
+    const source = escapeHtml(item?.source || 'Verified library source');
     const sourceUrl = getSafeLibraryUrl(item?.source_url);
     const sourceLink = sourceUrl
         ? `<a class="msofi-book-source-link" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">Visit official source</a>`
@@ -3349,7 +3359,7 @@ function buildLibrarySelectionResultHtml(item, isRecommendation = false) {
                     <span>${escapeHtml(item?.file_format || 'Format not listed')}</span>
                     <span>${escapeHtml(formatBookFileSize(item?.file_size))}</span>
                 </div>
-                <p class="msofi-book-license">Source: MEBV Library · ${license}</p>
+                <p class="msofi-book-license">Source: ${source} · ${license}</p>
                 ${buildBookActions(item, title, fileName)}
                 ${sourceLink}
             </div>
