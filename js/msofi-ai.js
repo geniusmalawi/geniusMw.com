@@ -10,6 +10,7 @@
 import { supabase, authAPI, storageAPI, validateFile, subscribeToProfileUpdates } from './supabase.js';
 import { detectLibraryIntent, detectSupplementaryBookIntent, searchMebvLibrary, escapeHtml } from './msofi-gateway.js?v=2026.12.10';
 import { readGeminiEventStream } from './gemini-stream.js';
+import { isLibraryMarkup } from './msofi-markup.mjs';
 import { ENV } from './env.js';
 
 const DEBUG = false;
@@ -1837,7 +1838,7 @@ function renderLimitTracker() {
 function getConversationWelcomeMarkup() {
     return `
         <div id="welcome-message-card" class="msofi-welcome-card">
-            <img class="msofi-welcome-art" src="../assets/Icon.png?v=2026.12.19.1" alt="Msofi AI assistant mascot">
+            <img class="msofi-welcome-art" src="../assets/Icon.png?v=2026.12.19.2" alt="Msofi AI assistant mascot">
             <p class="msofi-welcome-eyebrow">Your thoughtful AI assistant</p>
             <h1>How can I help you today?</h1>
             <p class="msofi-welcome-description">Ask Msofi AI anything. Let’s explore, create and solve problems together.</p>
@@ -3925,7 +3926,7 @@ function appendTypingIndicatorBubble(anchorBubble = null) {
     bubble.dataset.role = 'assistant';
     bubble.dataset.messageId = `msg-${Date.now()}-${messageToolbarSequence++}`;
     bubble.innerHTML = `
-        <div class="ai-assistant-heading"><img class="ai-assistant-mark" src="../assets/Icon.png?v=2026.12.19.1" alt=""><strong class="ai-bubble-label">Msofi AI</strong></div>
+        <div class="ai-assistant-heading"><img class="ai-assistant-mark" src="../assets/Icon.png?v=2026.12.19.2" alt=""><strong class="ai-bubble-label">Msofi AI</strong></div>
         <div class="ai-response-stream">
             <div class="typing-indicator" role="status" aria-label="Msofi AI is responding" aria-live="polite">
                 <span class="typing-dot"></span>
@@ -3940,8 +3941,6 @@ function appendTypingIndicatorBubble(anchorBubble = null) {
     } else {
         viewport.appendChild(bubble);
     }
-    if (isLibraryMarkup) hydrateLibraryThumbnails(bubble);
-
     scrollMessagesViewport(true);
     return bubble;
 }
@@ -3998,13 +3997,13 @@ function appendMessageBubble(sender, text, isCode = false, anchorBubble = null, 
     if (welcome) welcome.remove();
 
     const isHtmlMarkup = sender !== 'user' && /<\/?[a-z][\s\S]*>/i.test(text);
-    const isLibraryMarkup = isHtmlMarkup && String(text).includes('msofi-book-card');
+    const libraryMarkup = isHtmlMarkup && isLibraryMarkup(String(text), sender);
     const cleanText = sender === 'user'
         ? `<span class="ai-message-body">${escapeHtml(String(text || ''))}</span>`
         : isCode
         ? `<pre class="ai-code-block">${text}</pre>`
         : isHtmlMarkup
-            ? sanitizeAssistantMarkup(text, isLibraryMarkup)
+            ? sanitizeAssistantMarkup(text, libraryMarkup)
             : `<span class="ai-message-body">${formatAssistantResponse(text)}</span>`;
 
     const bubble = document.createElement('div');
@@ -4027,7 +4026,7 @@ function appendMessageBubble(sender, text, isCode = false, anchorBubble = null, 
 
     const senderName = sender === 'user'
         ? '<strong class="ai-bubble-label">You</strong>'
-        : '<div class="ai-assistant-heading"><img class="ai-assistant-mark" src="../assets/Icon.png?v=2026.12.19.1" alt=""><strong class="ai-bubble-label">Msofi AI</strong></div>';
+        : '<div class="ai-assistant-heading"><img class="ai-assistant-mark" src="../assets/Icon.png?v=2026.12.19.2" alt=""><strong class="ai-bubble-label">Msofi AI</strong></div>';
     const attribution = sender === 'msofi'
         ? '<div class="ai-message-attribution"><strong>Msofi AI</strong><span>Developed by Abraham Msofi</span></div>'
         : '';
@@ -4045,6 +4044,7 @@ function appendMessageBubble(sender, text, isCode = false, anchorBubble = null, 
         viewport.appendChild(bubble);
     }
 
+    if (libraryMarkup) hydrateLibraryThumbnails(bubble);
     if (shouldScroll) scrollMessagesViewport(true);
     return bubble;
 }
