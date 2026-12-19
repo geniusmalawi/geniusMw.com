@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   GOOGLE_DRIVE_BOOK_FOLDER_COUNT,
+  GOOGLE_DRIVE_BOOK_FOLDER_IDS,
   deduplicateDriveBooks,
   isSupportedDriveBook,
   listGoogleDriveFolderTree,
@@ -14,7 +15,7 @@ const folderIds = Array.from({ length: GOOGLE_DRIVE_BOOK_FOLDER_COUNT }, (_, ind
 );
 
 test("accepts exactly twenty unique configured Google Drive folders", () => {
-  assert.deepEqual(parseGoogleDriveBookFolderIds(JSON.stringify(folderIds)), folderIds);
+  assert.deepEqual(parseGoogleDriveBookFolderIds(JSON.stringify(GOOGLE_DRIVE_BOOK_FOLDER_IDS)), GOOGLE_DRIVE_BOOK_FOLDER_IDS);
 });
 
 test("rejects malformed, incomplete, duplicate, and invalid folder configuration", () => {

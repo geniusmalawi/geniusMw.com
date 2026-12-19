@@ -2805,7 +2805,7 @@ function setupSidebarNavigation() {
             if (action === 'library') {
                 modeSelect.value = 'general';
                 window.changeAIMode();
-                showFeedback({ title: 'Library view ready', body: 'Your workspace is prepared to search the MEBV library when the prompt is clearly a document request.', tone: 'info' });
+                showFeedback({ title: 'Library view ready', body: 'Your workspace is prepared to search Msofi AI Library when the prompt is clearly a document request.', tone: 'info' });
                 closeDrawerOnSelection();
                 return;
             }

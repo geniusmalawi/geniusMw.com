@@ -1318,7 +1318,7 @@ function mapLibraryBook(row: Record<string, unknown>, fromContentIndex = false) 
       excerpt: row.excerpt,
     } : {}),
     relevance: Number(row.relevance) || 0,
-    source: sourceProvider === "google_drive" ? "Google Drive book library" : "MEBV Library document",
+    source: "Msofi AI Library",
   };
 }
 
@@ -1504,7 +1504,7 @@ async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedU
       ...sourceDocument,
       source_book_id: sourceDocument.source_book_id || null,
       source_provider: sourceProvider,
-      source: sourceProvider === "google_drive" ? "Google Drive book library" : "MEBV Library document",
+      source: "Msofi AI Library",
     };
   });
   let metadataRows: Array<Record<string, unknown>> = [];
@@ -1548,8 +1548,9 @@ async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedU
   }
   const results = [...byDocumentId.values()]
     .sort((left, right) => {
-      const sourcePriority = (String(right.source_provider || "") === "mebv" ? 1 : 0) -
-        (String(left.source_provider || "") === "mebv" ? 1 : 0);
+      const leftPrimary = String(left.source_provider || "") === "google_drive" ? 1 : 0;
+      const rightPrimary = String(right.source_provider || "") === "google_drive" ? 1 : 0;
+      const sourcePriority = rightPrimary - leftPrimary;
       return sourcePriority || (Number(right.relevance) || 0) - (Number(left.relevance) || 0);
     })
     .slice(0, 5);
@@ -1676,7 +1677,7 @@ async function getBookDetails(documentId: string, user: AuthenticatedUser) {
       downloadable,
       preview_available: previewAvailable,
       source_provider: data.source_provider || "mebv",
-      source: data.source_provider === "google_drive" ? "Google Drive book library" : "MEBV Library",
+      source: "Msofi AI Library",
     },
   };
 }
@@ -1957,16 +1958,31 @@ async function serveDocument(req: Request, body: Record<string, unknown>, user: 
   let extension = "";
   let exportType = "";
   if (mimeType.startsWith("application/vnd.google-apps.")) {
-    exportType = mimeType.endsWith(".document")
-      ? "application/pdf"
-      : mimeType.endsWith(".presentation")
+    if (body.download === true) {
+      exportType = mimeType.endsWith(".document")
+        ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        : mimeType.endsWith(".presentation")
+          ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+          : mimeType.endsWith(".spreadsheet")
+            ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            : null;
+    } else {
+      exportType = mimeType.endsWith(".document")
         ? "application/pdf"
-        : mimeType.endsWith(".spreadsheet")
-          ? "text/csv"
-          : null;
+        : mimeType.endsWith(".presentation")
+          ? "application/pdf"
+          : mimeType.endsWith(".spreadsheet")
+            ? "text/csv"
+            : null;
+    }
     if (!exportType) throw new Error("Preview or download is not supported for this Google Drive file type.");
     responseMimeType = exportType;
-    extension = exportType === "application/pdf" ? ".pdf" : ".csv";
+    extension = exportType === "application/pdf" ? ".pdf"
+      : exportType === "text/csv" ? ".csv"
+        : exportType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ? ".docx"
+          : exportType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" ? ".pptx"
+            : exportType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ? ".xlsx"
+              : "";
   } else {
     extension = mimeType === "application/pdf" ? ".pdf"
       : mimeType === "application/epub+zip" ? ".epub"

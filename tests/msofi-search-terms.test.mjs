@@ -49,3 +49,18 @@ test("adds related biological search phrases without replacing the primary query
   assert.ok(extracted.alternateQueries.includes("human biology"));
   assert.ok(extracted.alternateQueries.includes("genetics"));
 });
+
+test("understands imperfect anatomy presentation requests", () => {
+  const extracted = extractBookSearchTerms("Looking of anatomy and physiology presentation cardiovascular system.");
+  assert.equal(extracted.documentType, "presentation");
+  assert.equal(extracted.preferredFormat, "PPTX");
+  assert.equal(extracted.academicDiscipline, "human anatomy");
+  assert.ok(extracted.alternateQueries.includes("cardiovascular system"));
+  assert.doesNotMatch(extracted.query, /\bme biology\b/i);
+});
+
+test("extracts presentation and file format intent", () => {
+  const extracted = extractBookSearchTerms("Anatomy cardiovascular system ppt.");
+  assert.equal(extracted.documentType, "presentation");
+  assert.equal(extracted.preferredFormat, "PPTX");
+});

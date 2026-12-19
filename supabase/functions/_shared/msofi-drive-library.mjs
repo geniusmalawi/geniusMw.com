@@ -1,5 +1,28 @@
 export const GOOGLE_DRIVE_BOOK_FOLDER_COUNT = 20;
 
+export const GOOGLE_DRIVE_BOOK_FOLDER_IDS = [
+  "1_5MaQQN0o8RPN1Fb4gMIoNvlaDGeAILp",
+  "1s6snd4REXwDeOOAhDkPyWeEAv6B93A9T",
+  "1WpshxtiBOAriqAQaTiBdhG6000N284GE",
+  "1NMJXoTcF99t1I16bic6s17Lo8lQpApRS",
+  "1cm8N8oqWfox6_RdC8iauniEvqe1-GReA",
+  "1KOhaJLzso7gnFAzp6suH8hAPATRzWefq",
+  "1C3HPuoGy1n_ZQeE9MBK9MzCWvE-exLuC",
+  "1Gepmr_jO-CyZz2JWtF-xZKE_PZkoVpVO",
+  "1TrQMOt0YEzmtDlxR3HNo0MMI8n8mqrO",
+  "11VpPzs2JPyxZQ2ckiFRVkU1TK-5boVGF",
+  "1NWxImPI9BdNk2-afAet7wuPkehXVHvMk",
+  "1H0XtfagqaYaqm3hOPNp7g2qvQSEe8d3q",
+  "1JHGtaLTrCv_Z7xDAeCCYDJ7p7WUCaS3s",
+  "12n7ragYay_ObAFY6GRcY4PyYTQ6By1y9",
+  "1IvsytZ_XyTnPpCymxT7uGveuD-XAWAAk",
+  "1LL9WBEucoRB57Pnnf06ctZyMV4fUCjGt",
+  "1Bz_f_oSp8wf-OEI8RQXHEo0SNd81l47X",
+  "1NecTNKhQmjG1btgyoi9YyAlfkL4BWAzp",
+  "11JqQyrLzW_mnq9QRkeELGkCP9ks7_Joz",
+  "1vzwMYPoFGhCHGFiUmticC1D9vp7Kt1_x",
+];
+
 const DRIVE_ID_PATTERN = /^[A-Za-z0-9_-]{10,}$/;
 
 export function parseGoogleDriveBookFolderIds(rawValue) {
@@ -18,6 +41,10 @@ export function parseGoogleDriveBookFolderIds(rawValue) {
   if (new Set(parsed).size !== parsed.length) {
     throw new Error("GOOGLE_DRIVE_BOOK_FOLDER_IDS must contain unique folder IDs.");
   }
+  const authorized = new Set(GOOGLE_DRIVE_BOOK_FOLDER_IDS);
+  if (parsed.some((id) => !authorized.has(id))) {
+    throw new Error("GOOGLE_DRIVE_BOOK_FOLDER_IDS contains a folder ID that is not authorized.");
+  }
   return parsed;
 }
 
@@ -25,6 +52,16 @@ const SUPPORTED_DRIVE_MIME_TYPES = new Set([
   "application/pdf",
   "application/epub+zip",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/msword",
+  "application/rtf",
+  "application/vnd.oasis.opendocument.text",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.oasis.opendocument.presentation",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel",
+  "text/csv",
+  "application/vnd.oasis.opendocument.spreadsheet",
   "application/vnd.google-apps.document",
   "application/vnd.google-apps.presentation",
   "application/vnd.google-apps.spreadsheet",
