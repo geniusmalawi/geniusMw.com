@@ -8,9 +8,15 @@ import {
   parseGoogleDriveBookFolderIds,
   rankDriveBook,
 } from "../_shared/msofi-drive-library.mjs";
+import {
+  buildTextThumbnail,
+  validatedThumbnailMime,
+} from "../_shared/msofi-thumbnail.mjs";
 
 const VECTOR_DIMENSIONS = 768;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024;
+const LIBRARY_THUMBNAIL_BUCKET = "msofi-library-thumbnails";
 const MAX_PDF_PAGES = 250;
 const MAX_EXTRACTED_CHARS = 1_500_000;
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -553,6 +559,55 @@ async function extractEpubSections(bytes: Uint8Array) {
       .replace(/\s+/g, " "))
   ).filter(Boolean);
   return text.flatMap((page) => splitIntoSections(page, null));
+}
+
+async function extractEpubThumbnail(bytes: Uint8Array) {
+  const { unzipSync } = await import("npm:fflate@0.8.2");
+  const archive = unzipSync(bytes);
+  const decoder = new TextDecoder();
+  const readText = (path: string) => archive[path] ? decoder.decode(archive[path]) : "";
+  const container = readText("META-INF/container.xml");
+  const packagePath = container.match(/<rootfile\b[^>]*\bfull-path=["']([^"']+)["']/i)?.[1] || "";
+  const packageXml = readText(packagePath);
+  const packageDirectory = packagePath.includes("/") ? packagePath.slice(0, packagePath.lastIndexOf("/")) : "";
+  const manifest = [...packageXml.matchAll(/<item\b([^>]*)\/?>/gi)].map((match) => {
+    const attributes = match[1];
+    return {
+      id: attributes.match(/\bid=["']([^"']+)["']/i)?.[1] || "",
+      path: resolveEpubPath(packageDirectory, attributes.match(/\bhref=["']([^"']+)["']/i)?.[1] || ""),
+      type: attributes.match(/\bmedia-type=["']([^"']+)["']/i)?.[1] || "",
+      properties: attributes.match(/\bproperties=["']([^"']+)["']/i)?.[1] || "",
+    };
+  });
+  const legacyCoverId = [...packageXml.matchAll(/<meta\b([^>]*)\/?>/gi)]
+    .map((match) => {
+      const name = match[1].match(/\bname=["']([^"']+)["']/i)?.[1];
+      return name?.toLowerCase() === "cover"
+        ? match[1].match(/\bcontent=["']([^"']+)["']/i)?.[1] || ""
+        : "";
+    })
+    .find(Boolean) || "";
+  const cover = manifest.find((entry) =>
+    entry.properties.split(/\s+/).includes("cover-image") || entry.id === legacyCoverId
+  );
+  if (cover?.type.startsWith("image/") && archive[cover.path]?.byteLength <= MAX_THUMBNAIL_BYTES) {
+    const coverBytes = archive[cover.path];
+    const coverType = validatedThumbnailMime(coverBytes, cover.type);
+    if (coverType) return { bytes: coverBytes, type: coverType };
+  }
+
+  const spineIds = [...packageXml.matchAll(/<itemref\b[^>]*\bidref=["']([^"']+)["']/gi)]
+    .map((match) => match[1]);
+  const firstPage = spineIds.map((id) => manifest.find((entry) => entry.id === id))
+    .find((entry) => entry && /application\/xhtml\+xml|text\/html/i.test(entry.type));
+  const pageText = firstPage
+    ? decodeHtmlText(readText(firstPage.path)
+      .replace(/<(?:script|style|svg)\b[^>]*>[\s\S]*?<\/(?:script|style|svg)\s*>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " "))
+    : "";
+  if (!pageText.trim()) throw new Error("The EPUB has no embedded cover or readable first page.");
+  return { bytes: buildTextThumbnail(pageText, "TXT"), type: "image/svg+xml" };
 }
 
 async function extractPdfSections(bytes: Uint8Array) {
@@ -1314,6 +1369,15 @@ function mapLibraryBook(row: Record<string, unknown>, fromContentIndex = false) 
     "text/markdown",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/msword",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.ms-powerpoint",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel",
+    "application/epub+zip",
+    "application/rtf",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.presentation",
+    "application/vnd.oasis.opendocument.spreadsheet",
     "text/csv",
     "image/png",
     "image/jpeg",
@@ -1322,28 +1386,22 @@ function mapLibraryBook(row: Record<string, unknown>, fromContentIndex = false) 
     "application/vnd.google-apps.presentation",
     "application/vnd.google-apps.spreadsheet",
   ]).has(mimeType);
-  const sourceProvider = String(row.source_provider || "mebv");
   return {
     id: documentId,
     document_id: documentId,
     drive_file_id: row.drive_file_id || null,
-    source_book_id: row.source_book_id || null,
-    source_provider: sourceProvider,
+    source_provider: row.source_provider || (row.drive_file_id ? "google_drive" : "mebv"),
     title: row.title || "",
     description: row.description || "",
     subject: row.subject || "",
     level: row.level || "",
     category: row.category || "Library",
     author: row.author || "",
-    cover_url: safeCatalogUrl(row.cover_url),
     publisher: row.publisher || "",
     publication_year: row.publication_year || null,
     license: row.license || "",
-    source_url: safeCatalogUrl(row.source_url),
     file_name: row.file_name || "",
     file_size: row.file_size == null ? null : Number(row.file_size),
-    thumbnail_url: safeCatalogUrl(row.thumbnail_url),
-    parent_folder_id: row.parent_folder_id || null,
     mime_type: mimeType,
     file_format: getReadableFileFormat(mimeType, String(row.file_name || row.title || "")),
     downloadable,
@@ -1590,8 +1648,19 @@ async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedU
       return sourcePriority || (Number(right.relevance) || 0) - (Number(left.relevance) || 0);
     })
     .slice(0, 5);
-  const hasMebvResults = results.some((result) => String(result.source_provider || "") !== "google_drive");
-  const hasDriveResults = results.some((result) => String(result.source_provider || "") === "google_drive");
+  const publicResults = results.map((result) => {
+    const publicResult = { ...result };
+    for (const field of [
+      "drive_file_id",
+      "source_book_id",
+      "source_provider",
+      "thumbnail_url",
+      "cover_url",
+      "source_url",
+      "parent_folder_id",
+    ]) delete publicResult[field];
+    return publicResult;
+  });
   const diagnostics = {
     layers: [
       ...(contentIndexIssue
@@ -1629,23 +1698,11 @@ async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedU
 
   return {
     success: true,
-    source: hasMebvResults && hasDriveResults
-      ? "mebv+google_drive"
-      : hasMebvResults && contentResults.length && metadataResults.length
-      ? "indexed_document_content+metadata"
-      : hasMebvResults && contentResults.length
-        ? "indexed_document_content"
-        : hasMebvResults && metadataResults.length
-          ? "library_metadata"
-          : hasDriveResults
-            ? "google_drive"
-            : "indexed_document_content+metadata",
     query,
     original_query: originalQuery,
     search_state: searchState,
-    diagnostics,
-    results,
-    count: results.length,
+    results: publicResults,
+    count: publicResults.length,
     ...(metadataSearchIssue || driveSearchIssue
       ? { warning: results.length
         ? "Some book sources could not be checked; successful results are shown."
@@ -1683,6 +1740,15 @@ async function getBookDetails(documentId: string, user: AuthenticatedUser) {
     "text/markdown",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/msword",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.ms-powerpoint",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel",
+    "application/epub+zip",
+    "application/rtf",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.presentation",
+    "application/vnd.oasis.opendocument.spreadsheet",
     "text/csv",
     "image/png",
     "image/jpeg",
@@ -1701,20 +1767,15 @@ async function getBookDetails(documentId: string, user: AuthenticatedUser) {
       level: data.level || "",
       category: data.category || "Library",
       author: data.author || "",
-      cover_url: safeCatalogUrl(data.cover_url),
       publisher: data.publisher || "",
       publication_year: data.publication_year || null,
       license: data.license || "",
-      source_url: safeCatalogUrl(data.source_url),
-      thumbnail_url: safeCatalogUrl(metadata.thumbnailLink || data.thumbnail_url),
-      parent_folder_id: Array.isArray(metadata.parents) ? metadata.parents[0] : data.parent_folder_id,
       file_name: String(metadata.name || data.file_name || data.title).slice(0, 500),
       file_size: metadata.size == null ? (data.file_size == null ? null : Number(data.file_size)) : Number(metadata.size),
       mime_type: mimeType,
       file_format: getReadableFileFormat(mimeType, String(metadata.name || data.file_name || data.title)),
       downloadable,
       preview_available: previewAvailable,
-      source_provider: data.source_provider || "mebv",
       source: "Msofi AI Library",
     },
   };
@@ -1965,6 +2026,35 @@ async function setDocumentVisibility(documentId: string, visibility: unknown) {
   return { success: true, document_id: data.id, visibility: data.visibility };
 }
 
+async function readThumbnailResponse(response: Response) {
+  const declaredSize = Number(response.headers.get("content-length") || 0);
+  if (declaredSize > MAX_THUMBNAIL_BYTES) {
+    await response.body?.cancel();
+    throw new Error("The generated document thumbnail is too large.");
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("The thumbnail provider returned an empty image.");
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > MAX_THUMBNAIL_BYTES) {
+      await reader.cancel();
+      throw new Error("The generated document thumbnail is too large.");
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
+}
+
 async function serveLibraryThumbnail(req: Request, body: Record<string, unknown>, user: AuthenticatedUser, requestId: string) {
   const documentId = String(body.document_id || "");
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(documentId)) {
@@ -1983,40 +2073,73 @@ async function serveLibraryThumbnail(req: Request, body: Record<string, unknown>
 
   const metadata = await getDriveMetadata(data.drive_file_id);
   const mimeType = String(metadata.mimeType || "");
-  if (mimeType.startsWith("image/")) {
-    const imageResponse = await fetchDriveFileResponse(data.drive_file_id);
-    if (!imageResponse.ok) throw new Error("The original image thumbnail could not be retrieved.");
-    return new Response(imageResponse.body, {
-      status: 200,
-      headers: {
-        ...corsHeaders(req.headers.get("origin")),
-        "Content-Type": mimeType,
-        "Cache-Control": "private, max-age=3600",
-        "X-Content-Type-Options": "nosniff",
-        "X-Correlation-ID": requestId,
-      },
-    });
+  const size = Number(metadata.size || 0);
+  if (size > MAX_FILE_BYTES) throw new Error("This document is too large to generate a safe thumbnail.");
+  const version = `${metadata.md5Checksum || ""}:${metadata.modifiedTime || ""}:${size}`;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(version)));
+  const versionKey = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const cachePath = `${documentId}/${versionKey}`;
+  const storage = getServiceClient().storage.from(LIBRARY_THUMBNAIL_BUCKET);
+  const { data: cached, error: cacheError } = await storage.download(cachePath);
+  if (cacheError && String((cacheError as { statusCode?: string }).statusCode || "") !== "404") {
+    throw new Error(`Unable to read the private thumbnail cache: ${cacheError.message}`);
   }
 
-  const thumbnailUrl = String(metadata.thumbnailLink || data.thumbnail_url || "");
-  if (thumbnailUrl) {
-    const token = await getDriveAccessToken();
-    const response = await fetch(thumbnailUrl, { headers: { Authorization: `Bearer ${token}` } });
-    if (response.ok) {
-      const type = response.headers.get("content-type") || "image/jpeg";
-      return new Response(response.body, {
-        status: 200,
-        headers: {
-          ...corsHeaders(req.headers.get("origin")),
-          "Content-Type": type,
-          "Cache-Control": "private, max-age=3600",
-          "X-Content-Type-Options": "nosniff",
-          "X-Correlation-ID": requestId,
-        },
-      });
+  let imageBytes: Uint8Array;
+  let imageType: string;
+  if (cached) {
+    imageBytes = new Uint8Array(await cached.arrayBuffer());
+    imageType = cached.type;
+  } else if (mimeType === "application/epub+zip") {
+    const { bytes } = await driveRequest(data.drive_file_id);
+    const preview = await extractEpubThumbnail(bytes);
+    imageBytes = preview.bytes;
+    imageType = preview.type;
+  } else if (mimeType === "text/plain" || mimeType === "text/markdown" || mimeType === "text/csv") {
+    const { bytes } = await driveRequest(data.drive_file_id);
+    const sourceText = new TextDecoder().decode(bytes);
+    const format = mimeType === "text/csv" ? "CSV" : "TXT";
+    imageBytes = buildTextThumbnail(sourceText, format);
+    imageType = "image/svg+xml";
+  } else {
+    let response: Response | null = null;
+    if (mimeType.startsWith("image/") && size > 0 && size <= MAX_THUMBNAIL_BYTES) {
+      response = await fetchDriveFileResponse(data.drive_file_id);
+    } else {
+      const thumbnailUrl = String(metadata.thumbnailLink || data.thumbnail_url || "");
+      if (thumbnailUrl) {
+        const url = new URL(thumbnailUrl);
+        const trustedHost = url.hostname === "drive.google.com" || url.hostname.endsWith(".googleusercontent.com");
+        if (url.protocol !== "https:" || !trustedHost) throw new Error("The document preview provider returned an invalid URL.");
+        const token = await getDriveAccessToken();
+        response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      }
     }
+    if (!response?.ok) throw new Error("An actual document thumbnail is not available.");
+    imageBytes = await readThumbnailResponse(response);
+    imageType = validatedThumbnailMime(imageBytes, response.headers.get("content-type") || "");
+    if (!imageType) throw new Error("The document preview provider returned an unsupported image.");
   }
-  throw new Error("An actual thumbnail is not available for this document.");
+
+  if (imageBytes.byteLength > MAX_THUMBNAIL_BYTES) throw new Error("The generated document thumbnail is too large.");
+  const { error: cacheWriteError } = await storage.upload(cachePath, imageBytes, {
+    contentType: imageType,
+    cacheControl: "31536000",
+    upsert: true,
+  });
+  if (cacheWriteError) throw new Error(`Unable to cache the document thumbnail: ${cacheWriteError.message}`);
+
+  return new Response(imageBytes, {
+    status: 200,
+    headers: {
+      ...corsHeaders(req.headers.get("origin")),
+      "Content-Type": imageType,
+      "Cache-Control": "private, max-age=3600",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      "X-Content-Type-Options": "nosniff",
+      "X-Correlation-ID": requestId,
+    },
+  });
 }
 
 function safeFilename(value: string) {

@@ -368,75 +368,6 @@ async function handleIndexedDocumentAction(documentId, suggestedName = '', actio
         return;
     }
 
-    async function renderAutomaticInlineBookPreview(documentId, documentTitle, mimeType = '') {
-        if (!documentId) return false;
-        try {
-            const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-            if (sessionError) throw sessionError;
-            const accessToken = sessionData?.session?.access_token;
-            if (!accessToken) throw new Error('Your session has expired. Sign in again to continue.');
-
-            const response = await fetch(`${ENV.SUPABASE_URL.replace(/\/$/, '')}/functions/v1/msofi-library`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    apikey: ENV.SUPABASE_ANON_KEY,
-                    Authorization: `Bearer ${accessToken}`,
-                    Accept: '*/*'
-                },
-                body: JSON.stringify({
-                    action: 'document',
-                    document_id: documentId,
-                    download: false
-                })
-            });
-            if (!response.ok) {
-                const payload = await response.json().catch(() => null);
-                throw new Error(payload?.error || `The preview request returned HTTP ${response.status}.`);
-            }
-
-            const data = await response.blob();
-            const previewType = data.type || mimeType || 'application/octet-stream';
-            if (previewType !== 'application/pdf') {
-                const container = document.querySelector(
-                    `[data-library-inline-preview="${String(documentId).replace(/["\\\\]/g, '\\\\$&')}"]`
-                );
-                if (container) {
-                    container.textContent = 'An automatic PDF preview is not available for this format. Use Preview book or Download book to open it with a compatible reader.';
-                }
-                return false;
-            }
-
-            const container = document.querySelector(
-                `[data-library-inline-preview="${String(documentId).replace(/["\\\\]/g, '\\\\$&')}"]`
-            );
-            if (!container) return false;
-
-            const previewUrl = URL.createObjectURL(data);
-            container.innerHTML = `
-                <div class="msofi-inline-preview-heading">
-                    <strong>PDF preview</strong>
-                    <button type="button" data-inline-preview-download="${escapeHtml(documentId)}" data-inline-preview-name="${escapeHtml(documentTitle)}">Download book</button>
-                </div>
-                <iframe class="msofi-inline-pdf-viewer"
-                    src="${previewUrl}#page=1&zoom=100"
-                    title="Preview of ${escapeHtml(documentTitle)}"
-                    loading="eager"></iframe>
-            `;
-            container.dataset.previewObjectUrl = previewUrl;
-            return true;
-        } catch (error) {
-            console.error('Automatic Msofi book preview failed:', error?.message || error);
-            const container = document.querySelector(
-                `[data-library-inline-preview="${String(documentId).replace(/["\\\\]/g, '\\\\$&')}"]`
-            );
-            if (container) {
-                container.innerHTML = '<div class="msofi-book-preview-unavailable">The PDF preview is currently unavailable. The download button remains available below.</div>';
-            }
-            return false;
-        }
-    }
-
     const actionKey = `${documentId}:${action}`;
     if (activeLibraryActions.has(actionKey)) return;
     activeLibraryActions.add(actionKey);
@@ -3229,15 +3160,6 @@ function formatBookFileSize(size) {
     return `${value.toFixed(unitIndex ? 1 : 0)} ${units[unitIndex]}`;
 }
 
-function getSafeLibraryUrl(value) {
-    try {
-        const url = new URL(String(value || ''));
-        return url.protocol === 'https:' ? url.toString() : '';
-    } catch (error) {
-        return '';
-    }
-}
-
 function getReadableLibraryFormat(item) {
     const mimeType = String(item?.mime_type || '').toLowerCase();
     const fileName = String(item?.file_name || item?.title || '').toLowerCase();
@@ -3260,56 +3182,277 @@ function getReadableLibraryFormat(item) {
 }
 
 const libraryThumbnailObjectUrls = new Map();
+const libraryThumbnailRequests = new Map();
+const libraryDocumentPreviewBlobs = new Map();
 
 function getBookCoverMarkup(item, title) {
-    const coverUrl = getSafeLibraryUrl(item?.cover_url);
-    const thumbnailUrl = getSafeLibraryUrl(item?.thumbnail_url);
     const documentId = escapeHtml(item?.document_id || item?.id || '');
     const format = getReadableLibraryFormat(item);
-    if (coverUrl || thumbnailUrl) {
-        const sourceUrl = coverUrl || thumbnailUrl;
-        return `<div class="msofi-book-cover-skeleton" data-library-thumbnail="${documentId}" data-library-thumbnail-fallback="${escapeHtml(format)}">
-            <img class="msofi-book-cover-image" src="${escapeHtml(sourceUrl)}" alt="Cover page for ${title}" loading="lazy"
-                onerror="this.hidden=true; this.parentElement?.classList.add('msofi-book-cover-fallback')">
-        </div>`;
-    }
-    return `<div class="msofi-book-cover-skeleton msofi-book-cover-fallback" data-library-thumbnail="${documentId}" data-library-thumbnail-fallback="${escapeHtml(format)}" role="img" aria-label="Document cover fallback for ${title}">
+    return `<div class="msofi-book-cover-skeleton" data-library-thumbnail="${documentId}" data-library-thumbnail-title="${title}" data-library-thumbnail-fallback="${escapeHtml(format)}" role="img" aria-label="Loading ${format} preview for ${title}">
         <span class="msofi-book-format-mark">${escapeHtml(format)}</span>
-        <span class="msofi-book-fallback-title">${title}</span>
     </div>`;
 }
 
 async function hydrateLibraryThumbnails(root = document) {
     const containers = Array.from(root.querySelectorAll('[data-library-thumbnail]'));
-    for (const container of containers) {
-        if (container.dataset.thumbnailHydrated === 'true') continue;
+    if (!containers.length) return;
+
+    const loadThumbnail = async (container) => {
+        if (container.dataset.thumbnailHydrated === 'true') return;
         const documentId = container.dataset.libraryThumbnail;
-        if (!documentId) continue;
-        const existingImage = container.querySelector('img');
-        if (existingImage && !existingImage.hidden) {
-            container.dataset.thumbnailHydrated = 'true';
-            continue;
-        }
+        if (!documentId) return;
         container.dataset.thumbnailHydrated = 'true';
         try {
             if (libraryThumbnailObjectUrls.has(documentId)) {
-                container.innerHTML = `<img class="msofi-book-cover-image" src="${escapeHtml(libraryThumbnailObjectUrls.get(documentId))}" alt="Document cover page" loading="lazy">`;
-                continue;
+                showThumbnailImage(container, libraryThumbnailObjectUrls.get(documentId));
+                return;
             }
-            const { data, error } = await supabase.functions.invoke('msofi-library', {
-                body: { action: 'thumbnail', document_id: documentId }
-            });
-            if (error) throw error;
-            if (!(data instanceof Blob)) throw new Error('Thumbnail service returned no image.');
-            const objectUrl = URL.createObjectURL(data);
+            let request = libraryThumbnailRequests.get(documentId);
+            if (!request) {
+                request = supabase.functions.invoke('msofi-library', {
+                    body: { action: 'thumbnail', document_id: documentId }
+                }).then(({ data, error }) => {
+                    if (error) throw error;
+                    if (!(data instanceof Blob) || !data.type.startsWith('image/')) {
+                        throw new Error('Thumbnail service returned no supported image.');
+                    }
+                    return URL.createObjectURL(data);
+                }).catch((error) => {
+                    libraryThumbnailRequests.delete(documentId);
+                    throw error;
+                });
+                libraryThumbnailRequests.set(documentId, request);
+            }
+            const objectUrl = await request;
             libraryThumbnailObjectUrls.set(documentId, objectUrl);
-            container.innerHTML = `<img class="msofi-book-cover-image" src="${escapeHtml(objectUrl)}" alt="Document cover page" loading="lazy">`;
+            showThumbnailImage(container, objectUrl);
         } catch (error) {
-            const format = container.dataset.libraryThumbnailFallback || 'Document';
-            container.classList.add('msofi-book-cover-fallback');
-            container.innerHTML = `<span class="msofi-book-format-mark">${escapeHtml(format)}</span><span class="msofi-book-fallback-title">Msofi AI Library</span>`;
+            showThumbnailFallback(container);
+            console.warn('Msofi library thumbnail unavailable:', error?.message || error);
+        }
+    };
+
+    if (!('IntersectionObserver' in window)) {
+        await Promise.all(containers.map(loadThumbnail));
+        return;
+    }
+
+    const observer = new IntersectionObserver((entries) => {
+        entries.filter((entry) => entry.isIntersecting).forEach((entry) => {
+            observer.unobserve(entry.target);
+            loadThumbnail(entry.target);
+        });
+    }, { rootMargin: '180px' });
+    containers.forEach((container) => observer.observe(container));
+}
+
+function showThumbnailImage(container, objectUrl) {
+    const image = document.createElement('img');
+    image.className = 'msofi-book-cover-image';
+    image.alt = `First-page preview of ${container.dataset.libraryThumbnailTitle || 'library document'}`;
+    image.loading = 'lazy';
+    image.addEventListener('error', () => {
+        const documentId = container.dataset.libraryThumbnail;
+        if (documentId) {
+            libraryThumbnailObjectUrls.delete(documentId);
+            libraryThumbnailRequests.delete(documentId);
+        }
+        URL.revokeObjectURL(objectUrl);
+        showThumbnailFallback(container);
+    }, { once: true });
+    image.src = objectUrl;
+    container.replaceChildren(image);
+}
+
+function showThumbnailFallback(container) {
+    const format = container.dataset.libraryThumbnailFallback || 'Document';
+    container.classList.add('msofi-book-cover-fallback');
+    container.setAttribute('role', 'img');
+    container.setAttribute('aria-label', `${format} preview unavailable`);
+    container.replaceChildren();
+    const formatMark = document.createElement('span');
+    formatMark.className = 'msofi-book-format-mark';
+    formatMark.textContent = format;
+    const fallback = document.createElement('span');
+    fallback.className = 'msofi-book-fallback-title';
+    fallback.textContent = 'Preview unavailable';
+    container.append(formatMark, fallback);
+}
+
+function findLibraryPreviewContainer(root, documentId) {
+    return Array.from(root.querySelectorAll('[data-library-inline-preview]'))
+        .find((container) => container.dataset.libraryInlinePreview === documentId) || null;
+}
+
+function parseLibraryCsv(text) {
+    const rows = [];
+    let row = [];
+    let field = '';
+    let quoted = false;
+    for (let index = 0; index < text.length && rows.length < 20; index += 1) {
+        const char = text[index];
+        if (char === '"' && quoted && text[index + 1] === '"') {
+            field += '"';
+            index += 1;
+        } else if (char === '"') {
+            quoted = !quoted;
+        } else if (char === ',' && !quoted) {
+            row.push(field);
+            field = '';
+        } else if ((char === '\n' || char === '\r') && !quoted) {
+            if (char === '\r' && text[index + 1] === '\n') index += 1;
+            row.push(field);
+            if (row.some((cell) => cell.trim())) rows.push(row);
+            row = [];
+            field = '';
+        } else {
+            field += char;
         }
     }
+    row.push(field);
+    if (row.some((cell) => cell.trim()) && rows.length < 20) rows.push(row);
+    return rows;
+}
+
+const libraryThumbnailPreviewFormats = new Set([
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.ms-excel',
+    'application/epub+zip',
+    'application/rtf',
+    'application/vnd.oasis.opendocument.text',
+    'application/vnd.oasis.opendocument.presentation',
+    'application/vnd.oasis.opendocument.spreadsheet'
+]);
+
+async function renderAutomaticInlineBookPreview(documentId, documentTitle, mimeType = '', root = document) {
+    const container = findLibraryPreviewContainer(root, documentId);
+    if (!container) return false;
+    if (container.dataset.previewObjectUrl) URL.revokeObjectURL(container.dataset.previewObjectUrl);
+    container.dataset.previewObjectUrl = '';
+    container.setAttribute('aria-busy', 'true');
+    container.innerHTML = '<div class="msofi-book-preview-loading" role="status">Loading document preview…</div>';
+
+    try {
+        let data = libraryDocumentPreviewBlobs.get(documentId) || null;
+        if (!data && libraryThumbnailPreviewFormats.has(mimeType)) {
+            const thumbnail = await supabase.functions.invoke('msofi-library', {
+                body: { action: 'thumbnail', document_id: documentId }
+            });
+            if (!thumbnail.error && thumbnail.data instanceof Blob && thumbnail.data.type.startsWith('image/')) {
+                data = thumbnail.data;
+            } else if (!['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/msword'].includes(mimeType)) {
+                throw new Error(thumbnail.error?.message || 'The document preview image is unavailable.');
+            }
+        }
+        if (!data) {
+            const preview = await supabase.functions.invoke('msofi-library', {
+                body: { action: 'document', document_id: documentId, download: false }
+            });
+            if (preview.error) throw new Error(preview.error.message || 'The authorized preview could not be retrieved.');
+            if (!(preview.data instanceof Blob)) throw new Error('The preview service returned an invalid file.');
+            data = preview.data;
+        }
+        libraryDocumentPreviewBlobs.set(documentId, data);
+        if (!container.isConnected || container.dataset.libraryInlinePreview !== documentId) return false;
+        const type = data.type || mimeType || 'application/octet-stream';
+        const heading = document.createElement('div');
+        heading.className = 'msofi-inline-preview-heading';
+        const label = document.createElement('strong');
+        label.textContent = `${getReadableLibraryFormat({ mime_type: mimeType })} preview`;
+        heading.append(label);
+        if (type === 'application/pdf') {
+            const controls = document.createElement('div');
+            controls.className = 'msofi-inline-preview-controls';
+            [
+                { label: '−', action: 'zoom', value: '-10', aria: 'Zoom out' },
+                { label: 'Previous', action: 'page', value: '-1', aria: 'Previous PDF page' },
+                { label: 'Next', action: 'page', value: '1', aria: 'Next PDF page' },
+                { label: '+', action: 'zoom', value: '10', aria: 'Zoom in' }
+            ].forEach((control) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = control.label;
+                button.setAttribute('aria-label', control.aria);
+                button.dataset.inlinePdfControl = control.action;
+                button.dataset.inlinePdfStep = control.value;
+                controls.append(button);
+            });
+            heading.append(controls);
+        }
+        container.replaceChildren(heading);
+
+        if (type.startsWith('image/')) {
+            const url = URL.createObjectURL(data);
+            container.dataset.previewObjectUrl = url;
+            const image = document.createElement('img');
+            image.className = 'msofi-inline-document-image';
+            image.src = url;
+            image.alt = `First-page preview of ${documentTitle}`;
+            container.append(image);
+        } else if (type === 'application/pdf') {
+            const url = URL.createObjectURL(data);
+            container.dataset.previewObjectUrl = url;
+            const frame = document.createElement('iframe');
+            frame.className = 'msofi-inline-pdf-viewer';
+            frame.src = `${url}#page=1&zoom=100`;
+            frame.title = `Preview of ${documentTitle}`;
+            frame.loading = 'lazy';
+            container.append(frame);
+        } else if (type === 'text/csv') {
+            const rows = parseLibraryCsv((await data.text()).slice(0, 100000));
+            const table = document.createElement('table');
+            table.className = 'msofi-inline-spreadsheet-preview';
+            rows.forEach((row, rowIndex) => {
+                const tableRow = document.createElement('tr');
+                row.slice(0, 8).forEach((cell) => {
+                    const cellElement = document.createElement(rowIndex === 0 ? 'th' : 'td');
+                    cellElement.textContent = cell;
+                    tableRow.append(cellElement);
+                });
+                table.append(tableRow);
+            });
+            container.append(table);
+        } else if (type === 'text/plain' || type === 'text/markdown') {
+            const excerpt = document.createElement('pre');
+            excerpt.className = 'msofi-book-preview-text';
+            excerpt.textContent = (await data.text()).slice(0, 200000);
+            container.append(excerpt);
+        } else {
+            throw new Error('No compatible inline viewer is available for this format.');
+        }
+        container.setAttribute('aria-busy', 'false');
+        return true;
+    } catch (error) {
+        container.setAttribute('aria-busy', 'false');
+        container.innerHTML = '<div class="msofi-book-preview-unavailable">A preview is not available for this file. The original download remains available.</div>';
+        console.warn('Automatic Msofi book preview failed:', error?.message || error);
+        return false;
+    }
+}
+
+async function openInlineLibraryPreview(card) {
+    if (card?.dataset.libraryPreviewAvailable !== 'true') return;
+    const documentId = card.dataset.libraryRecommendationId || '';
+    const root = card.closest('.ai-message-bubble') || document;
+    const container = root.querySelector('[data-library-inline-preview]');
+    if (!documentId || !container) return;
+    container.hidden = false;
+    container.dataset.libraryInlinePreview = documentId;
+    root.querySelectorAll('.msofi-book-recommendation[aria-current="true"]').forEach((selected) => {
+        selected.removeAttribute('aria-current');
+    });
+    card.setAttribute('aria-current', 'true');
+    activeLibraryDocumentId = documentId;
+    await renderAutomaticInlineBookPreview(
+        documentId,
+        card.dataset.libraryDocumentName || card.dataset.libraryRecommendationTitle || 'Library document',
+        card.dataset.libraryDocumentMime || '',
+        root
+    );
 }
 
 function buildBookActions(item, title, fileName) {
@@ -3326,23 +3469,6 @@ function buildBookActions(item, title, fileName) {
     return `<div class="msofi-library-actions">${previewButton}${downloadButton}</div>`;
 }
 
-function getRelatedLibrarySubjects(query) {
-    const text = String(query || '').toLowerCase();
-    const maps = [
-        ['biology', ['Human Biology', 'Cell Biology', 'Genetics', 'Plant Biology', 'Ecology', 'Microbiology']],
-        ['chemistry', ['General Chemistry', 'Organic Chemistry', 'Inorganic Chemistry', 'Biochemistry']],
-        ['physics', ['Mechanics', 'Electricity', 'Magnetism', 'Thermodynamics']],
-        ['mathematics', ['Algebra', 'Geometry', 'Calculus', 'Statistics']],
-        ['accounting', ['Financial Accounting', 'Management Accounting', 'Auditing']],
-        ['agriculture', ['Crop Science', 'Animal Science', 'Agricultural Economics', 'Climate Change']],
-        ['computer', ['Programming', 'Algorithms', 'Computer Networks', 'Database Systems']],
-        ['nursing', ['Anatomy', 'Pharmacology', 'Patient Care', 'Public Health']],
-        ['geography', ['Physical Geography', 'Human Geography', 'Environmental Science']],
-    ];
-    const map = maps.find(([keyword]) => text.includes(keyword));
-    return map ? map[1].slice(0, 5) : [];
-}
-
 function buildLibrarySelectionListHtml(results, query, warning = '') {
     if (!Array.isArray(results) || !results.length) {
         return '<div class="msofi-library-results">No matching books with verified library records were found.</div>';
@@ -3352,84 +3478,56 @@ function buildLibrarySelectionListHtml(results, query, warning = '') {
         const title = escapeHtml(item?.title || 'Untitled document');
         const documentId = escapeHtml(item?.document_id || item?.id || '');
         const author = escapeHtml(String(item?.author || '').trim());
-        const category = escapeHtml(String(item?.subject || item?.category || '').trim());
-        const description = escapeHtml(String(item?.description || item?.excerpt || '').trim().slice(0, 500));
-        const year = item?.publication_year ? escapeHtml(item.publication_year) : '';
-        const publisher = escapeHtml(item?.publisher || '');
         const format = escapeHtml(getReadableLibraryFormat(item));
         const fileName = String(item?.file_name || item?.title || 'Msofi-library-book');
-        const sourceUrl = getSafeLibraryUrl(item?.source_url);
-        const sourceLink = sourceUrl
-            ? `<a class="msofi-book-source-link" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">Official source</a>`
-            : '';
         return `
-            <article class="msofi-library-result-card msofi-book-card msofi-book-recommendation" data-library-recommendation-id="${documentId}" data-library-recommendation-title="${title}">
+            <article class="msofi-library-result-card msofi-book-card msofi-book-recommendation" aria-current="${index === 0 && item?.preview_available ? 'true' : 'false'}" data-library-recommendation-id="${documentId}" data-library-recommendation-title="${title}" data-library-document-name="${escapeHtml(fileName)}" data-library-document-mime="${escapeHtml(item?.mime_type || '')}" data-library-preview-available="${Boolean(item?.preview_available)}">
                 <div class="msofi-book-cover">${getBookCoverMarkup(item, title)}</div>
                 <div class="msofi-book-card-content">
-                    <div class="msofi-library-result-title">${index + 1}. ${title}</div>
-                    ${author || year || publisher ? `<div class="msofi-book-byline">${[author, year, publisher].filter(Boolean).join(' · ')}</div>` : ''}
-                    ${description ? `<details class="msofi-book-description-details"><summary>Description</summary><p class="msofi-book-description">${description}</p></details>` : ''}
+                    <div class="msofi-library-result-title">${title}</div>
+                    ${author ? `<div class="msofi-book-byline">${author}</div>` : ''}
                     <div class="msofi-book-meta">
-                        ${category ? `<span>${category}</span>` : ''}
                         <span>${format}</span>
                         ${item?.file_size ? `<span>${escapeHtml(formatBookFileSize(item.file_size))}</span>` : ''}
                     </div>
                     ${buildBookActions(item, title, fileName)}
-                    ${sourceLink}
                 </div>
-                ${item?.preview_available
-                    ? `<div class="msofi-inline-book-preview" data-library-inline-preview="${documentId}" aria-live="polite"></div>`
-                    : ''}
             </article>
         `;
     }).join('');
-    const warningMarkup = '';
-    const relatedSubjects = getRelatedLibrarySubjects(query);
-    const relatedMarkup = relatedSubjects.length
-        ? `<div class="msofi-library-related-searches"><span>Related searches:</span>${relatedSubjects.map((subject) =>
-            `<button type="button" data-library-related-search="${escapeHtml(subject)}">${escapeHtml(subject)}</button>`
-        ).join('')}</div>`
-        : '';
+    const first = results[0] || {};
+    const previewId = escapeHtml(first.document_id || first.id || '');
+    const preview = `<section class="msofi-inline-book-preview" data-library-inline-preview="${previewId}" aria-label="Selected document preview" aria-live="polite"${first.preview_available ? '' : ' hidden'}><div class="msofi-book-preview-loading" role="status">Loading document preview…</div></section>`;
     return `<div class="msofi-library-results">
-        <div class="msofi-library-results-intro">Verified library matches for “${escapeHtml(query || 'your search')}”. Select a book to open its preview automatically, or reply with a number or title.</div>
-        ${warningMarkup}${cards}${relatedMarkup}
+        <div class="msofi-library-results-intro">${results.length} ${results.length === 1 ? 'document' : 'documents'} found${query ? ` for “${escapeHtml(query)}”` : ''}. Select a result to preview it.</div>
+        ${cards}
+        ${preview}
     </div>`;
 }
 
-function buildLibrarySelectionResultHtml(item, isRecommendation = false) {
+function buildLibrarySelectionResultHtml(item) {
     const title = escapeHtml(item?.title || 'Untitled document');
     const author = escapeHtml(String(item?.author || '').trim());
-    const category = escapeHtml(String(item?.subject || item?.category || '').trim());
     const documentId = escapeHtml(item?.id || item?.document_id || '');
-    const description = escapeHtml(String(item?.description || '').trim().slice(0, 700));
     const fileName = String(item?.file_name || item?.title || 'Msofi-library-book');
-    const year = item?.publication_year ? escapeHtml(item.publication_year) : '';
-    const publisher = escapeHtml(item?.publisher || '');
     const format = escapeHtml(getReadableLibraryFormat(item));
-    const sourceUrl = getSafeLibraryUrl(item?.source_url);
-    const sourceLink = sourceUrl
-        ? `<a class="msofi-book-source-link" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">Visit official source</a>`
-        : '';
 
     return `
-        <article class="msofi-library-selection-card msofi-book-card${isRecommendation ? ' msofi-book-recommendation' : ''}"${isRecommendation ? ` data-library-recommendation-id="${documentId}" data-library-recommendation-title="${title}"` : ''}>
+        <div class="msofi-library-selection">
+        <article class="msofi-library-selection-card msofi-book-card msofi-book-recommendation" data-library-recommendation-id="${documentId}" data-library-recommendation-title="${title}" data-library-document-name="${escapeHtml(fileName)}" data-library-document-mime="${escapeHtml(item?.mime_type || '')}" data-library-preview-available="${Boolean(item?.preview_available)}">
             <div class="msofi-book-cover">${getBookCoverMarkup(item, title)}</div>
             <div class="msofi-book-card-content">
                 <div class="msofi-library-result-title">${title}</div>
-                ${author || year || publisher ? `<div class="msofi-book-byline">${[author, year, publisher].filter(Boolean).join(' · ')}</div>` : ''}
-                ${description ? `<details class="msofi-book-description-details"><summary>Description</summary><p class="msofi-book-description">${description}</p></details>` : ''}
+                ${author ? `<div class="msofi-book-byline">${author}</div>` : ''}
                 <div class="msofi-book-meta">
-                    ${category ? `<span>${category}</span>` : ''}
                     <span>${format}</span>
                     ${item?.file_size ? `<span>${escapeHtml(formatBookFileSize(item.file_size))}</span>` : ''}
                 </div>
                 ${buildBookActions(item, title, fileName)}
-                ${sourceLink}
             </div>
-            ${item?.preview_available
-                ? `<div class="msofi-inline-book-preview" data-library-inline-preview="${documentId}" aria-live="polite"><div class="msofi-book-preview-loading">Loading PDF preview…</div></div>`
-                : '<div class="msofi-book-preview-unavailable">Preview is unavailable for this book format.</div>'}
         </article>
+        ${item?.preview_available ? `<section class="msofi-inline-book-preview" data-library-inline-preview="${documentId}" aria-label="Selected document preview" aria-live="polite"><div class="msofi-book-preview-loading" role="status">Loading document preview…</div></section>` : ''}
+        </div>
     `;
 }
 
@@ -3508,7 +3606,7 @@ function sanitizeAssistantMarkup(markup, allowLibraryActions = false) {
     const allowedTags = new Set([
         'A', 'B', 'BLOCKQUOTE', 'BR', 'BUTTON', 'CODE', 'DIV', 'EM', 'H1', 'H2', 'H3',
         'H4', 'H5', 'H6', 'I', 'LI', 'OL', 'P', 'PRE', 'SMALL', 'SPAN', 'STRONG',
-        'TABLE', 'TBODY', 'TD', 'TH', 'THEAD', 'TR', 'UL', 'IFRAME'
+        'SECTION', 'TABLE', 'TBODY', 'TD', 'TH', 'THEAD', 'TR', 'UL', 'IFRAME'
     ]);
     const allowedAttributes = new Set(['class', 'href', 'target', 'rel', 'type', 'role', 'aria-label']);
     if (allowLibraryActions) {
@@ -3524,11 +3622,16 @@ function sanitizeAssistantMarkup(markup, allowLibraryActions = false) {
             'data-library-select-title',
             'data-library-recommendation-id',
             'data-library-recommendation-title',
+            'data-library-preview-available',
+            'data-library-thumbnail',
+            'data-library-thumbnail-title',
+            'data-library-thumbnail-fallback',
             'data-library-related-search',
             'src',
             'alt',
             'loading',
             'disabled',
+            'hidden',
             'title',
             'data-library-inline-preview',
             'data-inline-preview-download',
@@ -4215,6 +4318,10 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
                 pendingLibraryOriginalQuery = state.originalQuery || searchResult.original_query || searchResult.query;
                 responseText = buildLibrarySelectionListHtml(searchResult.results, searchResult.query, searchResult.warning);
                 responseAllowsLibraryActions = true;
+                if (searchResult.results[0]?.preview_available) {
+                    automaticPreviewBook = searchResult.results[0];
+                    activeLibraryDocumentId = searchResult.results[0].document_id || searchResult.results[0].id;
+                }
             } else if (state.results.length) {
                 responseText = buildLibrarySelectionListHtml(state.results, state.query);
                 responseAllowsLibraryActions = true;
@@ -4235,19 +4342,11 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
                 if (selectedBook.preview_available) {
                     automaticPreviewBook = selectedBook;
                 }
-                const requestedAction = /\bdownload\b/i.test(messageText)
-                    ? 'download'
-                    : /\b(?:preview|open|read)\b/i.test(messageText)
-                        ? 'preview'
-                        : '';
-                if (
-                    requestedAction === 'download' && selectedBook.downloadable
-                    || requestedAction === 'preview' && selectedBook.preview_available
-                ) {
+                if (/\bdownload\b/i.test(messageText) && selectedBook.downloadable) {
                     await handleIndexedDocumentAction(
                         selectedBook.id,
                         selectedBook.file_name || selectedBook.title,
-                        requestedAction,
+                        'download',
                         null,
                         selectedBook.mime_type,
                         selectedBook.downloadable
@@ -4297,6 +4396,10 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
                     pendingLibraryOriginalQuery = messageText;
                     responseText = buildLibrarySelectionListHtml(searchResult.results, libraryIntent.query, searchResult.warning);
                     responseAllowsLibraryActions = true;
+                    if (searchResult.results[0]?.preview_available) {
+                        automaticPreviewBook = searchResult.results[0];
+                        activeLibraryDocumentId = searchResult.results[0].document_id || searchResult.results[0].id;
+                    }
                 }
             } else if (searchResult.ok) {
                 pendingLibraryResults = null;
@@ -4373,10 +4476,13 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
         }
 
         if (automaticPreviewBook?.id) {
+            const responseBubbles = Array.from(document.querySelectorAll('.ai-message-bubble-assistant'));
+            const responseBubble = responseBubbles[responseBubbles.length - 1] || document;
             await renderAutomaticInlineBookPreview(
                 automaticPreviewBook.id,
                 automaticPreviewBook.file_name || automaticPreviewBook.title,
-                automaticPreviewBook.mime_type
+                automaticPreviewBook.mime_type,
+                responseBubble
             );
         }
 
@@ -4502,6 +4608,25 @@ function setupMessagingSubmission() {
 
     viewport.addEventListener('click', async (event) => {
         const target = event.target instanceof Element ? event.target : null;
+        const pdfControl = target?.closest('[data-inline-pdf-control]');
+        if (pdfControl) {
+            const container = pdfControl.closest('[data-library-inline-preview]');
+            const frame = container?.querySelector('.msofi-inline-pdf-viewer');
+            if (container && frame) {
+                const action = pdfControl.dataset.inlinePdfControl;
+                const step = Number(pdfControl.dataset.inlinePdfStep || 0);
+                const stateKey = action === 'zoom' ? 'previewZoom' : 'previewPage';
+                const current = Number(container.dataset[stateKey] || (action === 'zoom' ? 100 : 1));
+                const next = action === 'zoom'
+                    ? Math.min(200, Math.max(50, current + step))
+                    : Math.max(1, current + step);
+                container.dataset[stateKey] = String(next);
+                const page = Number(container.dataset.previewPage || 1);
+                const zoom = Number(container.dataset.previewZoom || 100);
+                frame.src = `${container.dataset.previewObjectUrl}#page=${page}&zoom=${zoom}`;
+            }
+            return;
+        }
         const relatedSearch = target?.closest('[data-library-related-search]');
         if (relatedSearch) {
             event.preventDefault();
@@ -4555,9 +4680,21 @@ function setupMessagingSubmission() {
             return;
         }
 
+        const recommendationCard = target?.closest('.msofi-book-recommendation[data-library-preview-available="true"]');
+        if (recommendationCard && !target?.closest('[data-library-document-action], a')) {
+            event.preventDefault();
+            await openInlineLibraryPreview(recommendationCard);
+            return;
+        }
+
         const documentButton = target?.closest('[data-library-document-action]');
         if (documentButton) {
             event.preventDefault();
+            const card = documentButton.closest('.msofi-book-recommendation');
+            if (documentButton.dataset.libraryDocumentAction === 'preview' && card) {
+                await openInlineLibraryPreview(card);
+                return;
+            }
             await handleIndexedDocumentAction(
                 documentButton.dataset.libraryDocumentId,
                 documentButton.dataset.libraryDocumentName,
