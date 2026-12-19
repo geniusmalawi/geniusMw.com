@@ -1837,7 +1837,7 @@ function renderLimitTracker() {
 function getConversationWelcomeMarkup() {
     return `
         <div id="welcome-message-card" class="msofi-welcome-card">
-            <img class="msofi-welcome-art" src="../assets/Icon.png?v=2026.1.9" alt="Msofi AI assistant mascot">
+            <img class="msofi-welcome-art" src="../assets/Icon.png?v=2026.12.19.1" alt="Msofi AI assistant mascot">
             <p class="msofi-welcome-eyebrow">Your thoughtful AI assistant</p>
             <h1>How can I help you today?</h1>
             <p class="msofi-welcome-description">Ask Msofi AI anything. Let’s explore, create and solve problems together.</p>
@@ -3237,12 +3237,78 @@ function getSafeLibraryUrl(value) {
     }
 }
 
+function getReadableLibraryFormat(item) {
+    const mimeType = String(item?.mime_type || '').toLowerCase();
+    const fileName = String(item?.file_name || item?.title || '').toLowerCase();
+    if (mimeType === 'application/pdf' || fileName.endsWith('.pdf')) return 'PDF';
+    if (mimeType.includes('wordprocessingml.document') || fileName.endsWith('.docx')) return 'DOCX';
+    if (mimeType === 'application/msword' || fileName.endsWith('.doc')) return 'DOC';
+    if (mimeType.includes('presentationml.presentation') || fileName.endsWith('.pptx')) return 'PPTX';
+    if (mimeType === 'application/vnd.ms-powerpoint' || fileName.endsWith('.ppt')) return 'PPT';
+    if (mimeType.includes('spreadsheetml.sheet') || fileName.endsWith('.xlsx')) return 'XLSX';
+    if (mimeType === 'application/vnd.ms-excel' || fileName.endsWith('.xls')) return 'XLS';
+    if (mimeType === 'application/epub+zip' || fileName.endsWith('.epub')) return 'EPUB';
+    if (mimeType === 'text/csv' || fileName.endsWith('.csv')) return 'CSV';
+    if (mimeType === 'text/plain' || fileName.endsWith('.txt')) return 'TXT';
+    if (mimeType === 'application/rtf' || fileName.endsWith('.rtf')) return 'RTF';
+    if (mimeType === 'application/vnd.oasis.opendocument.text' || fileName.endsWith('.odt')) return 'ODT';
+    if (mimeType === 'application/vnd.oasis.opendocument.presentation' || fileName.endsWith('.odp')) return 'ODP';
+    if (mimeType === 'application/vnd.oasis.opendocument.spreadsheet' || fileName.endsWith('.ods')) return 'ODS';
+    if (mimeType.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(fileName)) return mimeType.split('/')[1]?.replace('jpeg', 'jpg').toUpperCase() || 'IMAGE';
+    return 'Document';
+}
+
+const libraryThumbnailObjectUrls = new Map();
+
 function getBookCoverMarkup(item, title) {
     const coverUrl = getSafeLibraryUrl(item?.cover_url);
-    if (coverUrl) {
-        return `<img class="msofi-book-cover-image" src="${escapeHtml(coverUrl)}" alt="Cover for ${title}" loading="lazy">`;
+    const thumbnailUrl = getSafeLibraryUrl(item?.thumbnail_url);
+    const documentId = escapeHtml(item?.document_id || item?.id || '');
+    const format = getReadableLibraryFormat(item);
+    if (coverUrl || thumbnailUrl) {
+        const sourceUrl = coverUrl || thumbnailUrl;
+        return `<div class="msofi-book-cover-skeleton" data-library-thumbnail="${documentId}" data-library-thumbnail-fallback="${escapeHtml(format)}">
+            <img class="msofi-book-cover-image" src="${escapeHtml(sourceUrl)}" alt="Cover page for ${title}" loading="lazy"
+                onerror="this.hidden=true; this.parentElement?.classList.add('msofi-book-cover-fallback')">
+        </div>`;
     }
-    return `<div class="msofi-book-cover-placeholder" role="img" aria-label="No cover image supplied for ${title}"><span>Cover not supplied</span></div>`;
+    return `<div class="msofi-book-cover-skeleton msofi-book-cover-fallback" data-library-thumbnail="${documentId}" data-library-thumbnail-fallback="${escapeHtml(format)}" role="img" aria-label="Document cover fallback for ${title}">
+        <span class="msofi-book-format-mark">${escapeHtml(format)}</span>
+        <span class="msofi-book-fallback-title">${title}</span>
+    </div>`;
+}
+
+async function hydrateLibraryThumbnails(root = document) {
+    const containers = Array.from(root.querySelectorAll('[data-library-thumbnail]'));
+    for (const container of containers) {
+        if (container.dataset.thumbnailHydrated === 'true') continue;
+        const documentId = container.dataset.libraryThumbnail;
+        if (!documentId) continue;
+        const existingImage = container.querySelector('img');
+        if (existingImage && !existingImage.hidden) {
+            container.dataset.thumbnailHydrated = 'true';
+            continue;
+        }
+        container.dataset.thumbnailHydrated = 'true';
+        try {
+            if (libraryThumbnailObjectUrls.has(documentId)) {
+                container.innerHTML = `<img class="msofi-book-cover-image" src="${escapeHtml(libraryThumbnailObjectUrls.get(documentId))}" alt="Document cover page" loading="lazy">`;
+                continue;
+            }
+            const { data, error } = await supabase.functions.invoke('msofi-library', {
+                body: { action: 'thumbnail', document_id: documentId }
+            });
+            if (error) throw error;
+            if (!(data instanceof Blob)) throw new Error('Thumbnail service returned no image.');
+            const objectUrl = URL.createObjectURL(data);
+            libraryThumbnailObjectUrls.set(documentId, objectUrl);
+            container.innerHTML = `<img class="msofi-book-cover-image" src="${escapeHtml(objectUrl)}" alt="Document cover page" loading="lazy">`;
+        } catch (error) {
+            const format = container.dataset.libraryThumbnailFallback || 'Document';
+            container.classList.add('msofi-book-cover-fallback');
+            container.innerHTML = `<span class="msofi-book-format-mark">${escapeHtml(format)}</span><span class="msofi-book-fallback-title">Msofi AI Library</span>`;
+        }
+    }
 }
 
 function buildBookActions(item, title, fileName) {
@@ -3250,14 +3316,13 @@ function buildBookActions(item, title, fileName) {
     if (!documentId) return '<p class="msofi-book-unavailable">Secure file actions are unavailable for this item.</p>';
     const mimeType = escapeHtml(item?.mime_type || '');
     const safeFileName = escapeHtml(fileName || title);
-    const selectable = `<button type="button" data-library-select-book="${documentId}" data-library-select-title="${title}">View book</button>`;
     const previewButton = item?.preview_available
-        ? `<button type="button" data-library-document-action="preview" data-library-document-id="${documentId}" data-library-document-name="${safeFileName}" data-library-document-mime="${mimeType}" data-library-document-downloadable="${Boolean(item.downloadable)}">Preview book</button>`
-        : '<button type="button" disabled title="No browser preview is available for this format">Preview unavailable</button>';
+        ? `<button type="button" data-library-document-action="preview" data-library-document-id="${documentId}" data-library-document-name="${safeFileName}" data-library-document-mime="${mimeType}" data-library-document-downloadable="${Boolean(item.downloadable)}">Preview</button>`
+        : '';
     const downloadButton = item?.downloadable
-        ? `<button type="button" data-library-document-action="download" data-library-document-id="${documentId}" data-library-document-name="${safeFileName}" data-library-document-mime="${mimeType}" data-library-document-downloadable="true">Download book</button>`
-        : '<button type="button" disabled title="No downloadable file is available">Download unavailable</button>';
-    return `<div class="msofi-library-actions">${selectable}${previewButton}${downloadButton}</div>`;
+        ? `<button type="button" data-library-document-action="download" data-library-document-id="${documentId}" data-library-document-name="${safeFileName}" data-library-document-mime="${mimeType}" data-library-document-downloadable="true">Download</button>`
+        : '';
+    return `<div class="msofi-library-actions">${previewButton}${downloadButton}</div>`;
 }
 
 function getRelatedLibrarySubjects(query) {
@@ -3285,13 +3350,12 @@ function buildLibrarySelectionListHtml(results, query, warning = '') {
     const cards = results.slice(0, 5).map((item, index) => {
         const title = escapeHtml(item?.title || 'Untitled document');
         const documentId = escapeHtml(item?.document_id || item?.id || '');
-        const author = escapeHtml(item?.author || 'Author not listed');
-        const category = escapeHtml(item?.subject || item?.category || 'Category not listed');
-        const description = escapeHtml(String(item?.description || item?.excerpt || '').trim().slice(0, 320));
+        const author = escapeHtml(String(item?.author || '').trim());
+        const category = escapeHtml(String(item?.subject || item?.category || '').trim());
+        const description = escapeHtml(String(item?.description || item?.excerpt || '').trim().slice(0, 500));
         const year = item?.publication_year ? escapeHtml(item.publication_year) : '';
         const publisher = escapeHtml(item?.publisher || '');
-        const license = escapeHtml(item?.license || 'License details not listed');
-        const source = escapeHtml(item?.source || 'Verified library source');
+        const format = escapeHtml(getReadableLibraryFormat(item));
         const fileName = String(item?.file_name || item?.title || 'Msofi-library-book');
         const sourceUrl = getSafeLibraryUrl(item?.source_url);
         const sourceLink = sourceUrl
@@ -3302,14 +3366,13 @@ function buildLibrarySelectionListHtml(results, query, warning = '') {
                 <div class="msofi-book-cover">${getBookCoverMarkup(item, title)}</div>
                 <div class="msofi-book-card-content">
                     <div class="msofi-library-result-title">${index + 1}. ${title}</div>
-                    <div class="msofi-book-byline">${author}${year ? ` · ${year}` : ''}${publisher ? ` · ${publisher}` : ''}</div>
-                    ${description ? `<p class="msofi-book-description">${description}</p>` : ''}
+                    ${author || year || publisher ? `<div class="msofi-book-byline">${[author, year, publisher].filter(Boolean).join(' · ')}</div>` : ''}
+                    ${description ? `<details class="msofi-book-description-details"><summary>Description</summary><p class="msofi-book-description">${description}</p></details>` : ''}
                     <div class="msofi-book-meta">
-                        <span>${category}</span>
-                        <span>${escapeHtml(item?.file_format || 'Format not listed')}</span>
-                        <span>${escapeHtml(formatBookFileSize(item?.file_size))}</span>
+                        ${category ? `<span>${category}</span>` : ''}
+                        <span>${format}</span>
+                        ${item?.file_size ? `<span>${escapeHtml(formatBookFileSize(item.file_size))}</span>` : ''}
                     </div>
-                    <p class="msofi-book-license">Source: ${source} · ${license}</p>
                     ${buildBookActions(item, title, fileName)}
                     ${sourceLink}
                 </div>
@@ -3319,7 +3382,7 @@ function buildLibrarySelectionListHtml(results, query, warning = '') {
             </article>
         `;
     }).join('');
-    const warningMarkup = warning ? `<div class="msofi-library-result-meta">${escapeHtml(warning)}</div>` : '';
+    const warningMarkup = '';
     const relatedSubjects = getRelatedLibrarySubjects(query);
     const relatedMarkup = relatedSubjects.length
         ? `<div class="msofi-library-related-searches"><span>Related searches:</span>${relatedSubjects.map((subject) =>
@@ -3334,15 +3397,14 @@ function buildLibrarySelectionListHtml(results, query, warning = '') {
 
 function buildLibrarySelectionResultHtml(item, isRecommendation = false) {
     const title = escapeHtml(item?.title || 'Untitled document');
-    const author = escapeHtml(item?.author || 'Author not listed');
-    const category = escapeHtml(item?.subject || item?.category || 'Category not listed');
+    const author = escapeHtml(String(item?.author || '').trim());
+    const category = escapeHtml(String(item?.subject || item?.category || '').trim());
     const documentId = escapeHtml(item?.id || item?.document_id || '');
     const description = escapeHtml(String(item?.description || '').trim().slice(0, 700));
     const fileName = String(item?.file_name || item?.title || 'Msofi-library-book');
     const year = item?.publication_year ? escapeHtml(item.publication_year) : '';
     const publisher = escapeHtml(item?.publisher || '');
-    const license = escapeHtml(item?.license || 'License details not listed');
-    const source = escapeHtml(item?.source || 'Verified library source');
+    const format = escapeHtml(getReadableLibraryFormat(item));
     const sourceUrl = getSafeLibraryUrl(item?.source_url);
     const sourceLink = sourceUrl
         ? `<a class="msofi-book-source-link" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">Visit official source</a>`
@@ -3353,14 +3415,13 @@ function buildLibrarySelectionResultHtml(item, isRecommendation = false) {
             <div class="msofi-book-cover">${getBookCoverMarkup(item, title)}</div>
             <div class="msofi-book-card-content">
                 <div class="msofi-library-result-title">${title}</div>
-                <div class="msofi-book-byline">${author}${year ? ` · ${year}` : ''}${publisher ? ` · ${publisher}` : ''}</div>
-                ${description ? `<p class="msofi-book-description">${description}</p>` : ''}
+                ${author || year || publisher ? `<div class="msofi-book-byline">${[author, year, publisher].filter(Boolean).join(' · ')}</div>` : ''}
+                ${description ? `<details class="msofi-book-description-details"><summary>Description</summary><p class="msofi-book-description">${description}</p></details>` : ''}
                 <div class="msofi-book-meta">
-                    <span>${category}</span>
-                    <span>${escapeHtml(item?.file_format || 'Format not listed')}</span>
-                    <span>${escapeHtml(formatBookFileSize(item?.file_size))}</span>
+                    ${category ? `<span>${category}</span>` : ''}
+                    <span>${format}</span>
+                    ${item?.file_size ? `<span>${escapeHtml(formatBookFileSize(item.file_size))}</span>` : ''}
                 </div>
-                <p class="msofi-book-license">Source: ${source} · ${license}</p>
                 ${buildBookActions(item, title, fileName)}
                 ${sourceLink}
             </div>
@@ -3864,7 +3925,7 @@ function appendTypingIndicatorBubble(anchorBubble = null) {
     bubble.dataset.role = 'assistant';
     bubble.dataset.messageId = `msg-${Date.now()}-${messageToolbarSequence++}`;
     bubble.innerHTML = `
-        <div class="ai-assistant-heading"><img class="ai-assistant-mark" src="../assets/Icon.png" alt=""><strong class="ai-bubble-label">Msofi AI</strong></div>
+        <div class="ai-assistant-heading"><img class="ai-assistant-mark" src="../assets/Icon.png?v=2026.12.19.1" alt=""><strong class="ai-bubble-label">Msofi AI</strong></div>
         <div class="ai-response-stream">
             <div class="typing-indicator" role="status" aria-label="Msofi AI is responding" aria-live="polite">
                 <span class="typing-dot"></span>
@@ -3879,6 +3940,7 @@ function appendTypingIndicatorBubble(anchorBubble = null) {
     } else {
         viewport.appendChild(bubble);
     }
+    if (isLibraryMarkup) hydrateLibraryThumbnails(bubble);
 
     scrollMessagesViewport(true);
     return bubble;
@@ -3915,6 +3977,7 @@ function renderAssistantResponseBubble(bubble, text, isCode = false, allowLibrar
     bubble.querySelectorAll('.ai-message-toolbar').forEach((toolbar) => toolbar.remove());
     bubble.insertAdjacentHTML('beforeend', buildMessageToolbarHtml(raw, 'assistant'));
     bubble.classList.add('stream-complete');
+    hydrateLibraryThumbnails(bubble);
     scrollMessagesViewport();
 }
 
@@ -3964,7 +4027,7 @@ function appendMessageBubble(sender, text, isCode = false, anchorBubble = null, 
 
     const senderName = sender === 'user'
         ? '<strong class="ai-bubble-label">You</strong>'
-        : '<div class="ai-assistant-heading"><img class="ai-assistant-mark" src="../assets/Icon.png" alt=""><strong class="ai-bubble-label">Msofi AI</strong></div>';
+        : '<div class="ai-assistant-heading"><img class="ai-assistant-mark" src="../assets/Icon.png?v=2026.12.19.1" alt=""><strong class="ai-bubble-label">Msofi AI</strong></div>';
     const attribution = sender === 'msofi'
         ? '<div class="ai-message-attribution"><strong>Msofi AI</strong><span>Developed by Abraham Msofi</span></div>'
         : '';

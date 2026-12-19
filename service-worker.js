@@ -1,4 +1,4 @@
-const CACHE_VERSION = '2026.12.17.1';
+const CACHE_VERSION = '2026.12.19.1';
 const CACHE_NAME = `geniusmw-${CACHE_VERSION}`;
 const CACHE_ASSETS = [
     '/',
@@ -12,11 +12,11 @@ const CACHE_ASSETS = [
     '/pages/support.html',
     '/pages/forgot-password.html',
     '/pages/reset-password.html',
-    '/css/style.css?v=2026.12.9',
+    '/css/style.css?v=2026.12.19.1',
     '/js/app.js?v=2026.1.10',
     '/js/supabase.js',
     '/js/env.js',
-    '/js/msofi-ai.js?v=2026.12.17.1',
+    '/js/msofi-ai.js?v=2026.12.19.1',
     '/js/gemini-stream.js',
     '/js/msofi-gateway.js?v=2026.12.10',
     '/js/login.js?v=2026.1.10',

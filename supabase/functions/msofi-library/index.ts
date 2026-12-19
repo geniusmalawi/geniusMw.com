@@ -1277,6 +1277,33 @@ function getLibrarySearchValues(value: unknown) {
     .slice(0, 12);
 }
 
+function getReadableFileFormat(mimeType: string, fileName = "") {
+  const normalizedMime = String(mimeType || "").toLowerCase();
+  const name = String(fileName || "").toLowerCase();
+  if (normalizedMime === "application/pdf" || name.endsWith(".pdf")) return "PDF";
+  if (normalizedMime.includes("wordprocessingml.document") || name.endsWith(".docx")) return "DOCX";
+  if (normalizedMime === "application/msword" || name.endsWith(".doc")) return "DOC";
+  if (normalizedMime.includes("presentationml.presentation") || name.endsWith(".pptx")) return "PPTX";
+  if (normalizedMime === "application/vnd.ms-powerpoint" || name.endsWith(".ppt")) return "PPT";
+  if (normalizedMime.includes("spreadsheetml.sheet") || name.endsWith(".xlsx")) return "XLSX";
+  if (normalizedMime === "application/vnd.ms-excel" || name.endsWith(".xls")) return "XLS";
+  if (normalizedMime === "application/epub+zip" || name.endsWith(".epub")) return "EPUB";
+  if (normalizedMime === "text/csv" || name.endsWith(".csv")) return "CSV";
+  if (normalizedMime === "text/plain" || name.endsWith(".txt")) return "TXT";
+  if (normalizedMime === "text/markdown" || name.endsWith(".md")) return "MD";
+  if (normalizedMime === "application/rtf" || name.endsWith(".rtf")) return "RTF";
+  if (normalizedMime === "application/vnd.oasis.opendocument.text" || name.endsWith(".odt")) return "ODT";
+  if (normalizedMime === "application/vnd.oasis.opendocument.presentation" || name.endsWith(".odp")) return "ODP";
+  if (normalizedMime === "application/vnd.oasis.opendocument.spreadsheet" || name.endsWith(".ods")) return "ODS";
+  if (normalizedMime === "image/png" || name.endsWith(".png")) return "PNG";
+  if (normalizedMime === "image/jpeg" || name.endsWith(".jpg") || name.endsWith(".jpeg")) return "JPG";
+  if (normalizedMime === "image/webp" || name.endsWith(".webp")) return "WEBP";
+  if (normalizedMime === "application/vnd.google-apps.document") return "DOC";
+  if (normalizedMime === "application/vnd.google-apps.presentation") return "PPT";
+  if (normalizedMime === "application/vnd.google-apps.spreadsheet") return "SHEET";
+  return "Document";
+}
+
 function mapLibraryBook(row: Record<string, unknown>, fromContentIndex = false) {
   const documentId = String(row.document_id || row.id || "");
   const mimeType = String(row.mime_type || "");
@@ -1318,7 +1345,7 @@ function mapLibraryBook(row: Record<string, unknown>, fromContentIndex = false) 
     thumbnail_url: safeCatalogUrl(row.thumbnail_url),
     parent_folder_id: row.parent_folder_id || null,
     mime_type: mimeType,
-    file_format: mimeType.replace("application/vnd.google-apps.", "Google ").replace("application/", "").replace("text/", "").toUpperCase(),
+    file_format: getReadableFileFormat(mimeType, String(row.file_name || row.title || "")),
     downloadable,
     preview_available: previewAvailable,
     ...(fromContentIndex ? {
@@ -1684,7 +1711,7 @@ async function getBookDetails(documentId: string, user: AuthenticatedUser) {
       file_name: String(metadata.name || data.file_name || data.title).slice(0, 500),
       file_size: metadata.size == null ? (data.file_size == null ? null : Number(data.file_size)) : Number(metadata.size),
       mime_type: mimeType,
-      file_format: mimeType.replace("application/vnd.google-apps.", "Google ").replace("application/", "").replace("text/", "").toUpperCase(),
+      file_format: getReadableFileFormat(mimeType, String(metadata.name || data.file_name || data.title)),
       downloadable,
       preview_available: previewAvailable,
       source_provider: data.source_provider || "mebv",
@@ -1938,6 +1965,60 @@ async function setDocumentVisibility(documentId: string, visibility: unknown) {
   return { success: true, document_id: data.id, visibility: data.visibility };
 }
 
+async function serveLibraryThumbnail(req: Request, body: Record<string, unknown>, user: AuthenticatedUser, requestId: string) {
+  const documentId = String(body.document_id || "");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(documentId)) {
+    throw new Error("A valid document identifier is required.");
+  }
+  const { data, error } = await getServiceClient()
+    .from("library_documents")
+    .select("id, drive_file_id, title, visibility, status, source_provider, thumbnail_url")
+    .eq("id", documentId)
+    .maybeSingle();
+  if (error) throw new Error("Unable to verify thumbnail access.");
+  if (!data || (data.status !== "indexed" && data.status !== "queued" && data.status !== "failed")) {
+    throw new Error("This document is not available.");
+  }
+  if (data.visibility !== "public") await requireSuperAdmin(user);
+
+  const metadata = await getDriveMetadata(data.drive_file_id);
+  const mimeType = String(metadata.mimeType || "");
+  if (mimeType.startsWith("image/")) {
+    const imageResponse = await fetchDriveFileResponse(data.drive_file_id);
+    if (!imageResponse.ok) throw new Error("The original image thumbnail could not be retrieved.");
+    return new Response(imageResponse.body, {
+      status: 200,
+      headers: {
+        ...corsHeaders(req.headers.get("origin")),
+        "Content-Type": mimeType,
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+        "X-Correlation-ID": requestId,
+      },
+    });
+  }
+
+  const thumbnailUrl = String(metadata.thumbnailLink || data.thumbnail_url || "");
+  if (thumbnailUrl) {
+    const token = await getDriveAccessToken();
+    const response = await fetch(thumbnailUrl, { headers: { Authorization: `Bearer ${token}` } });
+    if (response.ok) {
+      const type = response.headers.get("content-type") || "image/jpeg";
+      return new Response(response.body, {
+        status: 200,
+        headers: {
+          ...corsHeaders(req.headers.get("origin")),
+          "Content-Type": type,
+          "Cache-Control": "private, max-age=3600",
+          "X-Content-Type-Options": "nosniff",
+          "X-Correlation-ID": requestId,
+        },
+      });
+    }
+  }
+  throw new Error("An actual thumbnail is not available for this document.");
+}
+
 function safeFilename(value: string) {
   return value.replace(/[\\/:*?"<>|\r\n]/g, "_").trim().slice(0, 240) || "library-document";
 }
@@ -2176,6 +2257,9 @@ Deno.serve(async (req) => {
     }
     if (action === "document") {
       return finish(await serveDocument(req, body, user, requestId));
+    }
+    if (action === "thumbnail") {
+      return finish(await serveLibraryThumbnail(req, body, user, requestId));
     }
     if (action === "book_details") {
       return finish(jsonResponse(await getBookDetails(String(body.document_id || ""), user), 200, origin, requestId));

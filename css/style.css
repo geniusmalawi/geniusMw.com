@@ -6701,9 +6701,21 @@ body.msofi-ai-page .msofi-modal-card .msofi-toast-body {
 }
 
 body.msofi-ai-page .msofi-library-results {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
-    gap: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
     color: var(--chat-text);
+}
+
+@media (min-width: 1380px) {
+    body.msofi-ai-page .msofi-library-results {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 760px) {
+    body.msofi-ai-page .msofi-library-results {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
 body.msofi-ai-page .msofi-library-results-intro,
@@ -6713,11 +6725,11 @@ body.msofi-ai-page .msofi-library-results > .msofi-library-result-meta {
 
 body.msofi-ai-page .msofi-book-card {
     display: grid;
-    grid-template-columns: 82px minmax(0, 1fr);
+    grid-template-columns: 108px minmax(0, 1fr);
     align-items: start;
-    gap: 14px;
+    gap: 12px;
     min-width: 0;
-    padding: 14px;
+    padding: 10px;
     border: 1px solid var(--chat-border);
     border-radius: 14px;
     background: var(--chat-surface);
@@ -6726,8 +6738,8 @@ body.msofi-ai-page .msofi-book-card {
 }
 
 body.msofi-ai-page .msofi-book-cover {
-    width: 82px;
-    height: 118px;
+    width: 108px;
+    height: 144px;
     overflow: hidden;
     border-radius: 7px;
     background: var(--chat-surface-muted);
@@ -6738,6 +6750,56 @@ body.msofi-ai-page .msofi-book-cover-image {
     width: 100%;
     height: 100%;
     object-fit: cover;
+}
+
+body.msofi-ai-page .msofi-book-cover-skeleton {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border-radius: inherit;
+    background: linear-gradient(110deg, var(--chat-surface-muted) 20%, var(--chat-hover) 40%, var(--chat-surface-muted) 60%);
+    background-size: 200% 100%;
+    animation: msofi-cover-loading 1.2s ease-in-out infinite;
+}
+
+@keyframes msofi-cover-loading {
+    to { background-position-x: -200%; }
+}
+
+body.msofi-ai-page .msofi-book-cover-fallback {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 10px;
+    text-align: center;
+    background: linear-gradient(145deg, var(--chat-surface-muted), var(--chat-surface));
+    animation: none;
+}
+
+body.msofi-ai-page .msofi-book-format-mark {
+    display: inline-grid;
+    min-width: 42px;
+    height: 42px;
+    place-items: center;
+    border: 1px solid var(--chat-border);
+    border-radius: 50%;
+    background: var(--chat-surface);
+    color: var(--chat-accent);
+    font-size: 10px;
+    font-weight: 800;
+}
+
+body.msofi-ai-page .msofi-book-fallback-title {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--chat-muted);
+    font-size: 9px;
+    line-height: 1.3;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
 }
 
 body.msofi-ai-page .msofi-book-cover-placeholder {
@@ -6779,6 +6841,22 @@ body.msofi-ai-page .msofi-book-description {
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
+}
+
+body.msofi-ai-page .msofi-book-description-details {
+    margin-top: 5px;
+    color: var(--chat-muted);
+    font-size: 11px;
+}
+
+body.msofi-ai-page .msofi-book-description-details summary {
+    width: fit-content;
+    cursor: pointer;
+    color: var(--chat-accent);
+}
+
+body.msofi-ai-page .msofi-book-description-details:not([open]) .msofi-book-description {
+    display: none;
 }
 
 body.msofi-ai-page .msofi-book-meta {
@@ -6998,14 +7076,14 @@ body.msofi-ai-page .msofi-visually-hidden {
 
 @media (max-width: 640px) {
     body.msofi-ai-page .msofi-book-card {
-        grid-template-columns: 66px minmax(0, 1fr);
-        gap: 11px;
-        padding: 11px;
+        grid-template-columns: 96px minmax(0, 1fr);
+        gap: 10px;
+        padding: 10px;
     }
 
     body.msofi-ai-page .msofi-book-cover {
-        width: 66px;
-        height: 96px;
+        width: 96px;
+        height: 132px;
     }
 
     body.msofi-ai-page .msofi-book-preview-dialog {
