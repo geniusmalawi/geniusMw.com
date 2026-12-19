@@ -65,10 +65,6 @@ function logOverlayEvent(action, reason, callingFunction) {
     debugLog(`[Msofi Overlay] ${action} | Reason: ${reason} | Calling function: ${callingFunction} | Timestamp: ${timestamp}`);
 }
 
-if (action === 'speak') {
-    return `<svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" ${commonStroke}><path d="M11 5 6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"></path></svg>`;
-}
-
 function openModalOverlay(reason, callingFunction) {
     const overlay = document.getElementById('msofi-modal-overlay');
     if (!overlay) return null;
@@ -4106,6 +4102,10 @@ function getMessageActionIcon(action) {
 
     if (action === 'regenerate') {
         return `<svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" ${commonStroke}><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><path d="M21 3v6h-6"></path></svg>`;
+    }
+
+    if (action === 'speak') {
+        return `<svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" ${commonStroke}><path d="M11 5 6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"></path></svg>`;
     }
 
     return `<svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" ${commonStroke}><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"></path><path d="M12 3v13"></path><path d="M7 11l5-5 5 5"></path></svg>`;
