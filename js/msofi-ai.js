@@ -65,6 +65,10 @@ function logOverlayEvent(action, reason, callingFunction) {
     debugLog(`[Msofi Overlay] ${action} | Reason: ${reason} | Calling function: ${callingFunction} | Timestamp: ${timestamp}`);
 }
 
+if (action === 'speak') {
+    return `<svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" ${commonStroke}><path d="M11 5 6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"></path></svg>`;
+}
+
 function openModalOverlay(reason, callingFunction) {
     const overlay = document.getElementById('msofi-modal-overlay');
     if (!overlay) return null;
@@ -315,6 +319,18 @@ async function handleBookPreviewClick(event) {
         closeBookPreview();
         return;
     }
+    if (action === 'speak') {
+        if (!('speechSynthesis' in window)) {
+            showFeedback({ title: 'Voice unavailable', body: 'This browser does not support spoken responses.', tone: 'warning' });
+            return;
+        }
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(stripMessageMarkup(messageText));
+        utterance.lang = document.documentElement.lang || 'en-US';
+        window.speechSynthesis.speak(utterance);
+        showFeedback({ title: 'Speaking response', body: '', tone: 'info', duration: 1600 });
+        return;
+    }
     const pageButton = target?.closest('[data-book-preview-page-step]');
     if (pageButton) {
         activeBookPreviewPage = Math.max(1, activeBookPreviewPage + Number(pageButton.dataset.bookPreviewPageStep || 0));
@@ -365,6 +381,24 @@ function handleBookPreviewKeydown(event) {
 async function handleIndexedDocumentAction(documentId, suggestedName = '', action = 'download', triggerButton = null, requestedMimeType = '', downloadable = true) {
     if (!documentId) {
         showFeedback({ title: 'Document unavailable', body: 'This library item has no indexed document reference.', tone: 'error' });
+        return;
+    }
+
+    if (action === 'save') {
+        try {
+            await platformInvoke('workspace_save', {
+                document: {
+                    source_document_id: documentId,
+                    title: suggestedName || 'Saved library document',
+                    source_type: 'library',
+                    mime_type: requestedMimeType,
+                    file_name: suggestedName
+                }
+            });
+            showFeedback({ title: 'Saved to My Workspace', body: suggestedName || 'Library document', tone: 'success' });
+        } catch (error) {
+            showFeedback({ title: 'Unable to save document', body: error.message || 'Please try again.', tone: 'error' });
+        }
         return;
     }
 
@@ -2743,6 +2777,12 @@ function setupSidebarNavigation() {
                 return;
             }
 
+            if (action === 'study' || action === 'workspace' || action === 'create') {
+                openAcademicPlatformModal(action);
+                closeDrawerOnSelection();
+                return;
+            }
+
             if (action === 'plugins') {
                 showFeedback({ title: 'Plugins workspace', body: 'This workspace is ready for plugin-assisted chat flows.', tone: 'info' });
                 closeDrawerOnSelection();
@@ -2774,6 +2814,208 @@ function setupSidebarNavigation() {
                 }
             }
         });
+    });
+}
+
+async function platformInvoke(action, body = {}) {
+    const { data, error } = await supabase.functions.invoke('msofi-platform', {
+        body: { action, ...body }
+    });
+    if (error) throw new Error(error.message || 'The academic platform request failed.');
+    if (!data?.success) throw new Error(data?.error || 'The academic platform request failed.');
+    return data;
+}
+
+function openAcademicPlatformModal(tab = 'study') {
+    const overlay = openModalOverlay('Academic platform opened', 'openAcademicPlatformModal');
+    if (!overlay) return;
+    overlay.innerHTML = `
+        <section class="msofi-platform-modal" role="dialog" aria-modal="true" aria-labelledby="msofi-platform-title">
+            <header class="msofi-platform-header">
+                <div>
+                    <p class="msofi-platform-eyebrow">Msofi AI Academic Workspace</p>
+                    <h2 id="msofi-platform-title">Learning, workspace & creation</h2>
+                </div>
+                <button type="button" class="msofi-platform-close" data-platform-close aria-label="Close">Close</button>
+            </header>
+            <nav class="msofi-platform-tabs" aria-label="Academic workspace sections">
+                <button type="button" data-platform-tab="study" ${tab === 'study' ? 'aria-current="true"' : ''}>Study Mode</button>
+                <button type="button" data-platform-tab="workspace" ${tab === 'workspace' ? 'aria-current="true"' : ''}>My Workspace</button>
+                <button type="button" data-platform-tab="create" ${tab === 'create' ? 'aria-current="true"' : ''}>Create</button>
+            </nav>
+            <div class="msofi-platform-content" data-platform-content role="region" aria-live="polite">
+                <div class="msofi-platform-loading">Loading…</div>
+            </div>
+        </section>
+    `;
+    overlay.onclick = async (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        if (target?.closest('[data-platform-close]')) {
+            overlay.onclick = null;
+            overlay.onsubmit = null;
+            hideModalOverlay('Academic platform closed', 'openAcademicPlatformModal');
+            return;
+        }
+        const tabButton = target?.closest('[data-platform-tab]');
+        if (tabButton) {
+            await renderAcademicPlatformTab(tabButton.dataset.platformTab, overlay);
+        }
+    };
+    overlay.onsubmit = async (event) => {
+        event.preventDefault();
+        const form = event.target;
+        if (!(form instanceof HTMLFormElement)) return;
+        const submit = form.querySelector('[type="submit"]');
+        if (submit) {
+            submit.disabled = true;
+            submit.setAttribute('aria-busy', 'true');
+        }
+        try {
+            if (form.dataset.platformStudy === 'true') {
+                const result = await platformInvoke('study_generate', {
+                    type: form.elements.type?.value,
+                    topic: form.elements.topic?.value,
+                    level: form.elements.level?.value,
+                    count: Number(form.elements.count?.value || 10)
+                });
+                renderStudySet(result.study_set, overlay);
+            } else if (form.dataset.platformWorkspace === 'true') {
+                const result = await platformInvoke('note_create', {
+                    title: form.elements.title?.value,
+                    content: form.elements.content?.value
+                });
+                showFeedback({ title: 'Note saved', body: result.note.title, tone: 'success' });
+                await renderAcademicPlatformTab('workspace', overlay);
+            } else if (form.dataset.platformCreate === 'true') {
+                const result = await platformInvoke('create_document', {
+                    format: form.elements.format?.value,
+                    topic: form.elements.topic?.value,
+                    audience: form.elements.audience?.value,
+                    count: Number(form.elements.count?.value || 8)
+                });
+                renderGeneratedDocument(result.document, overlay);
+            }
+        } catch (error) {
+            showFeedback({ title: 'Academic workspace unavailable', body: error.message || 'Please try again.', tone: 'error' });
+        } finally {
+            if (submit) {
+                submit.disabled = false;
+                submit.removeAttribute('aria-busy');
+            }
+        }
+    };
+    renderAcademicPlatformTab(tab, overlay);
+}
+
+async function renderAcademicPlatformTab(tab, overlay) {
+    const content = overlay.querySelector('[data-platform-content]');
+    if (!content) return;
+    overlay.querySelectorAll('[data-platform-tab]').forEach((button) => {
+        button.setAttribute('aria-current', String(button.dataset.platformTab === tab));
+    });
+    content.innerHTML = '<div class="msofi-platform-loading">Loading…</div>';
+    if (tab === 'study') {
+        content.innerHTML = `
+            <form class="msofi-platform-form" data-platform-study="true">
+                <label>Topic<input name="topic" required placeholder="Human cardiovascular system"></label>
+                <label>Learning level<select name="level"><option>Secondary school</option><option>University</option><option>Professional</option></select></label>
+                <label>Activity<select name="type"><option value="flashcards">Flashcards</option><option value="quiz">Quiz</option><option value="exam">Practice exam</option><option value="revision_plan">Revision plan</option></select></label>
+                <label>Number of items<input name="count" type="number" min="3" max="50" value="10"></label>
+                <button type="submit">Generate activity</button>
+            </form>
+        `;
+    } else if (tab === 'workspace') {
+        try {
+            const [workspace, collections] = await Promise.all([
+                platformInvoke('workspace_list'),
+                platformInvoke('collection_list')
+            ]);
+            content.innerHTML = `
+                <div class="msofi-platform-grid">
+                    <section><h3>Saved documents</h3>${workspace.documents.length
+                        ? workspace.documents.map((document) => `<article><strong>${escapeHtml(document.title)}</strong><span>${escapeHtml(document.mime_type)}</span></article>`).join('')
+                        : '<p>No saved documents yet.</p>'}</section>
+                    <section><h3>Collections</h3>${collections.collections.length
+                        ? collections.collections.map((collection) => `<article><strong>${escapeHtml(collection.name)}</strong></article>`).join('')
+                        : '<p>No collections yet.</p>'}</section>
+                    <section><h3>Personal notes</h3>${workspace.notes.length
+                        ? workspace.notes.map((note) => `<article><strong>${escapeHtml(note.title)}</strong><span>${escapeHtml(note.content.slice(0, 180))}</span></article>`).join('')
+                        : '<p>No personal notes yet.</p>'}</section>
+                    <section><h3>Reading progress</h3>${workspace.progress.length
+                        ? workspace.progress.map((progress) => `<article><strong>${escapeHtml(progress.source_document_id)}</strong><span>Page ${progress.page_number} · ${progress.progress_percent}%</span></article>`).join('')
+                        : '<p>No reading progress yet.</p>'}</section>
+                </div>
+                <form class="msofi-platform-form" data-platform-workspace="true">
+                    <label>Note title<input name="title" required></label>
+                    <label>Note<textarea name="content" required rows="5"></textarea></label>
+                    <button type="submit">Save personal note</button>
+                </form>
+            `;
+        } catch (error) {
+            content.innerHTML = `<p class="msofi-platform-error">${escapeHtml(error.message || 'Workspace unavailable.')}</p>`;
+        }
+    } else {
+        content.innerHTML = `
+            <form class="msofi-platform-form" data-platform-create="true">
+                <label>Topic<input name="topic" required placeholder="A practical report about..."></label>
+                <label>Audience<input name="audience" value="University students"></label>
+                <label>Format<select name="format"><option value="pptx">PowerPoint PPTX</option><option value="docx">Word DOCX</option><option value="pdf">PDF</option></select></label>
+                <label>Number of sections<input name="count" type="number" min="3" max="20" value="8"></label>
+                <button type="submit">Generate document</button>
+            </form>
+        `;
+    }
+}
+
+function renderStudySet(studySet, overlay) {
+    const content = overlay.querySelector('[data-platform-content]');
+    if (!content) return;
+    const data = studySet.content || {};
+    const items = data.cards || data.questions || data.topics || [];
+    content.innerHTML = `
+        <div class="msofi-platform-result">
+            <h3>${escapeHtml(studySet.title)}</h3>
+            ${items.map((item, index) => `
+                <article>
+                    <strong>${index + 1}. ${escapeHtml(item.question || item.prompt || item)}</strong>
+                    ${item.answer ? `<p>${escapeHtml(item.answer)}</p>` : ''}
+                    ${item.explanation ? `<small>${escapeHtml(item.explanation)}</small>` : ''}
+                </article>
+            `).join('')}
+        </div>
+    `;
+}
+
+function renderGeneratedDocument(document, overlay) {
+    const content = overlay.querySelector('[data-platform-content]');
+    if (!content) return;
+    content.innerHTML = `
+        <div class="msofi-platform-result">
+            <h3>${escapeHtml(document.title)}</h3>
+            <p>Your ${escapeHtml(document.format.toUpperCase())} document is ready.</p>
+            <button type="button" data-platform-download="${escapeHtml(document.id)}" data-platform-download-name="${escapeHtml(document.title)}">Download original format</button>
+        </div>
+    `;
+    content.querySelector('[data-platform-download]')?.addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+            const { data, error } = await supabase.functions.invoke('msofi-platform', {
+                body: { action: 'download_document', document_id: button.dataset.platformDownload }
+            });
+            if (error) throw error;
+            if (!(data instanceof Blob)) throw new Error('The generated file was not returned.');
+            const url = URL.createObjectURL(data);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `${button.dataset.platformDownloadName || 'Msofi-document'}.${document.format}`;
+            link.click();
+            window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        } catch (error) {
+            showFeedback({ title: 'Download unavailable', body: error.message || 'Please try again.', tone: 'error' });
+        } finally {
+            button.disabled = false;
+        }
     });
 }
 
@@ -3371,7 +3613,8 @@ async function renderAutomaticInlineBookPreview(documentId, documentTitle, mimeT
                 { label: '−', action: 'zoom', value: '-10', aria: 'Zoom out' },
                 { label: 'Previous', action: 'page', value: '-1', aria: 'Previous PDF page' },
                 { label: 'Next', action: 'page', value: '1', aria: 'Next PDF page' },
-                { label: '+', action: 'zoom', value: '10', aria: 'Zoom in' }
+                { label: '+', action: 'zoom', value: '10', aria: 'Zoom in' },
+                { label: 'Bookmark', action: 'bookmark', value: '0', aria: 'Bookmark current PDF page' }
             ].forEach((control) => {
                 const button = document.createElement('button');
                 button.type = 'button';
@@ -3466,7 +3709,8 @@ function buildBookActions(item, title, fileName) {
     const downloadButton = item?.downloadable
         ? `<button type="button" data-library-document-action="download" data-library-document-id="${documentId}" data-library-document-name="${safeFileName}" data-library-document-mime="${mimeType}" data-library-document-downloadable="true">Download</button>`
         : '';
-    return `<div class="msofi-library-actions">${previewButton}${downloadButton}</div>`;
+    const saveButton = `<button type="button" data-library-document-action="save" data-library-document-id="${documentId}" data-library-document-name="${safeFileName}" data-library-document-mime="${mimeType}" data-library-document-downloadable="false">Save</button>`;
+    return `<div class="msofi-library-actions">${previewButton}${downloadButton}${saveButton}</div>`;
 }
 
 function buildLibrarySelectionListHtml(results, query, warning = '') {
@@ -3874,6 +4118,7 @@ function buildMessageToolbarHtml(messageText, sender = 'user') {
     const buttons = isAssistant
         ? [
             ['copy', 'Copy response'],
+            ['speak', 'Speak response'],
             ['thumbs-up', 'Helpful response'],
             ['thumbs-down', 'Not helpful'],
             ['regenerate', 'Ask again'],
@@ -4180,6 +4425,7 @@ async function callMsofiEdgeFunction(messageText, mode, fileUrl, context = {}, r
                 file_mime_type: context.fileMimeType || null,
                 conversation_id: activeConversationId,
                 library_document_id: context.libraryDocumentId || null,
+                library_document_ids: context.libraryDocumentIds || [],
                 conversation: context.conversation || [],
                 stream: true
             }),
@@ -4428,6 +4674,9 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
 
             const data = await callMsofiEdgeFunction(messageText, mode, fileUrl, {
                 libraryDocumentId: activeLibraryDocumentId,
+                libraryDocumentIds: /\bcompare\b/i.test(messageText)
+                    ? (pendingLibraryResults || []).slice(0, 3).map((item) => item.document_id || item.id).filter(Boolean)
+                    : [],
                 filePath: uploadedFile?.path || null,
                 fileMimeType: currentAttachment?.type || null,
                 conversation
@@ -4615,15 +4864,39 @@ function setupMessagingSubmission() {
             if (container && frame) {
                 const action = pdfControl.dataset.inlinePdfControl;
                 const step = Number(pdfControl.dataset.inlinePdfStep || 0);
-                const stateKey = action === 'zoom' ? 'previewZoom' : 'previewPage';
-                const current = Number(container.dataset[stateKey] || (action === 'zoom' ? 100 : 1));
-                const next = action === 'zoom'
-                    ? Math.min(200, Math.max(50, current + step))
-                    : Math.max(1, current + step);
-                container.dataset[stateKey] = String(next);
+                if (action !== 'bookmark') {
+                    const stateKey = action === 'zoom' ? 'previewZoom' : 'previewPage';
+                    const current = Number(container.dataset[stateKey] || (action === 'zoom' ? 100 : 1));
+                    const next = action === 'zoom'
+                        ? Math.min(200, Math.max(50, current + step))
+                        : Math.max(1, current + step);
+                    container.dataset[stateKey] = String(next);
+                }
                 const page = Number(container.dataset.previewPage || 1);
                 const zoom = Number(container.dataset.previewZoom || 100);
                 frame.src = `${container.dataset.previewObjectUrl}#page=${page}&zoom=${zoom}`;
+                if (action === 'page') {
+                    platformInvoke('progress_upsert', {
+                        source_document_id: container.dataset.libraryInlinePreview,
+                        page_number: page,
+                        progress_percent: Math.min(100, page * 2)
+                    }).catch((error) => console.warn('Unable to save reading progress:', error));
+                }
+                if (action === 'bookmark') {
+                    platformInvoke('bookmark_create', {
+                        source_document_id: container.dataset.libraryInlinePreview,
+                        page_number: page,
+                        label: `Page ${page}`
+                    }).then(() => showFeedback({
+                        title: 'Bookmark saved',
+                        body: `Page ${page} was added to My Workspace.`,
+                        tone: 'success'
+                    })).catch((error) => showFeedback({
+                        title: 'Bookmark unavailable',
+                        body: error.message || 'Please try again.',
+                        tone: 'error'
+                    }));
+                }
             }
             return;
         }
