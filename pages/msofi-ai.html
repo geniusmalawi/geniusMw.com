@@ -22,7 +22,7 @@
     <link rel="apple-touch-icon" href="../assets/Icon.png?v=2">
     
     <!-- Stylesheets -->
-    <link rel="stylesheet" href="../css/style.css?v=2026.12.19.4">
+    <link rel="stylesheet" href="../css/style.css?v=2026.12.19.5">
 </head>
 <body class="msofi-ai-page">
 
@@ -305,6 +305,18 @@
     <div id="msofi-modal-overlay" class="msofi-modal-overlay" hidden></div>
 
     <!-- Script Import -->
-    <script type="module" src="../js/msofi-ai.js?v=2026.12.19.4"></script>
+    <script>
+        window.setTimeout(() => {
+            const splash = document.getElementById('ai-splash');
+            if (!splash) return;
+            splash.classList.add('hidden');
+            splash.setAttribute('aria-hidden', 'true');
+            splash.style.display = 'none';
+            splash.style.visibility = 'hidden';
+            splash.style.pointerEvents = 'none';
+            splash.style.opacity = '0';
+        }, 2500);
+    </script>
+    <script type="module" src="../js/msofi-ai.js?v=2026.12.19.5"></script>
 </body>
 </html>
