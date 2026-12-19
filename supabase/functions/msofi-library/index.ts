@@ -822,7 +822,7 @@ async function saveGoogleDriveBook(file: Record<string, unknown>, rootFolderId: 
 }
 
 async function syncGoogleDriveFolders(
-  options: { searchValues?: string[]; author?: string; includeAll?: boolean } = {},
+  options: { searchValues?: string[]; author?: string; includeAll?: boolean; maxFolders?: number } = {},
 ) {
   const client = getServiceClient();
   const folderIds = getConfiguredDriveFolderIds();
@@ -838,7 +838,10 @@ async function syncGoogleDriveFolders(
     folderCounts[row.status] = Number(row.document_count) || 0;
     countsByFolder.set(row.folder_id, folderCounts);
   }
-  for (const folderId of folderIds) {
+  const foldersToInspect = options.maxFolders && options.maxFolders > 0
+    ? folderIds.slice(0, options.maxFolders)
+    : folderIds;
+  for (const folderId of foldersToInspect) {
     let accessStatus = "connected";
     let discoveredFiles = 0;
     let supportedFiles = 0;
@@ -1282,6 +1285,12 @@ function mapLibraryBook(row: Record<string, unknown>, fromContentIndex = false) 
     "application/pdf",
     "text/plain",
     "text/markdown",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/msword",
+    "text/csv",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
     "application/vnd.google-apps.document",
     "application/vnd.google-apps.presentation",
     "application/vnd.google-apps.spreadsheet",
@@ -1362,7 +1371,7 @@ async function searchMetadataBooks(searchValues: string[], author: string) {
     .from("library_documents")
     .select("id, source_book_id, source_provider, drive_file_id, title, description, subject, level, category, author, cover_url, publisher, publication_year, license, source_url, file_name, file_size, mime_type, thumbnail_url, parent_folder_id, can_download")
     .eq("visibility", "public")
-    .eq("status", "indexed")
+    .in("status", ["queued", "processing", "indexed", "failed"])
     .or(filters.join(","))
     .limit(50);
   if (error) {
@@ -1523,7 +1532,7 @@ async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedU
   let driveSearchIssue = "";
   if (!documentId) {
     try {
-      const driveSearch = await syncGoogleDriveFolders({ searchValues, author });
+      const driveSearch = await syncGoogleDriveFolders({ searchValues, author, maxFolders: 5 });
       driveResults = driveSearch.matching_books.map((book) => ({
         ...mapLibraryBook(book),
         relevance: Number(book.relevance) || 0,
@@ -1572,26 +1581,22 @@ async function searchLibrary(body: Record<string, unknown>, user: AuthenticatedU
   };
   let searchState = "complete";
   if (!results.length) {
-    const indexState = await getIndexDiagnostics();
-    const syncStarted = await startInitialCatalogSyncIfNeeded(indexState);
-    if (syncStarted || indexState.queuedJobs > 0) {
+    const indexState = await getIndexDiagnostics().catch(() => null);
+    if (indexState?.queuedJobs > 0) {
       searchState = "indexing";
-      diagnostics.layers.push(syncStarted ? "catalog_sync_started" : "catalog_indexing_in_progress");
-    } else if (indexState.latestSync?.status === "failed" || indexState.failedJobs > 0) {
-      throw new LibraryServiceError(
-        indexState.latestSync?.status === "failed"
-          ? `Catalog indexing failed: ${indexState.latestSync.error_message || "No details were recorded."}`
-          : "Library documents are present, but indexing jobs have failed. Check the Msofi library indexing status.",
-        "indexing",
-        502,
-      );
+      diagnostics.layers.push("catalog_indexing_in_progress");
+    } else if (indexState?.failedJobs > 0) {
+      searchState = "partial_index";
+      diagnostics.layers.push("some_indexing_jobs_failed");
     } else {
-      searchState = indexState.publicDocuments === 0 && indexState.latestSync
-        ? "empty_catalog"
-        : indexState.publicDocuments > 0
-          ? "indexing"
-          : "no_matches";
-      diagnostics.layers.push(indexState.latestSync ? "catalog_sync_completed" : "no_indexed_catalog_records");
+      searchState = "no_matches";
+      diagnostics.layers.push("no_matching_records");
+    }
+    try {
+      await enqueueDriveFolderSync();
+    } catch (error) {
+      diagnostics.layers.push("drive_discovery_retry_failed");
+      console.error("Unable to queue Msofi library discovery:", error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -1649,6 +1654,12 @@ async function getBookDetails(documentId: string, user: AuthenticatedUser) {
     "application/pdf",
     "text/plain",
     "text/markdown",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/msword",
+    "text/csv",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
     "application/vnd.google-apps.document",
     "application/vnd.google-apps.presentation",
     "application/vnd.google-apps.spreadsheet",
@@ -1953,6 +1964,31 @@ async function serveDocument(req: Request, body: Record<string, unknown>, user: 
   const mimeType = String(metadata.mimeType || "application/octet-stream");
   if (!isSupportedDriveBook(mimeType) || data.can_download === false || !canDownloadDriveFile(metadata)) {
     throw new Error("Secure preview or download is not supported for this file type.");
+  }
+  if (body.download === false && (
+    mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+    mimeType === "application/msword"
+  )) {
+    const driveResponse = await fetchDriveFileResponse(data.drive_file_id);
+    if (!driveResponse.ok) throw new Error("The Word document preview could not be retrieved.");
+    const bytes = new Uint8Array(await driveResponse.arrayBuffer());
+    const mammoth = await import("npm:mammoth@1.9.0");
+    const result = await mammoth.default.extractRawText({
+      arrayBuffer: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+    });
+    const text = String(result.value || "").trim();
+    if (!text) throw new Error("No readable text was available for this Word document.");
+    return new Response(text, {
+      status: 200,
+      headers: {
+        ...corsHeaders(req.headers.get("origin")),
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Disposition": `inline; filename="${safeFilename(String(metadata.name || data.title))}.txt"`,
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-Correlation-ID": requestId,
+      },
+    });
   }
   let responseMimeType = mimeType;
   let extension = "";

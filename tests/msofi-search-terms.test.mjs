@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractBookSearchTerms } from "../supabase/functions/_shared/msofi-search-terms.mjs";
+import { extractBookSearchTerms, isPreviousSearchFollowUp } from "../supabase/functions/_shared/msofi-search-terms.mjs";
 
 const searchCases = [
   ["Find me biology textbooks.", "biology"],
@@ -63,4 +63,10 @@ test("extracts presentation and file format intent", () => {
   const extracted = extractBookSearchTerms("Anatomy cardiovascular system ppt.");
   assert.equal(extracted.documentType, "presentation");
   assert.equal(extracted.preferredFormat, "PPTX");
+});
+
+test("recognizes list-them follow-up requests", () => {
+  assert.equal(isPreviousSearchFollowUp("List them"), true);
+  assert.equal(isPreviousSearchFollowUp("Show the results"), true);
+  assert.equal(isPreviousSearchFollowUp("Find biology textbooks"), false);
 });

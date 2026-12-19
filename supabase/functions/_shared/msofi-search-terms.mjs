@@ -71,6 +71,11 @@ function extractDocumentType(value) {
     return '';
 }
 
+function isPreviousSearchFollowUp(value) {
+    const text = String(value || '').trim();
+    return /^\s*(?:list|show|repeat|display)\s+(?:them|the (?:books?|results?|recommendations?)|my (?:books?|results?))\s*[.!?]*$/i.test(text);
+}
+
 /**
  * @param {string} message
  * @returns {{ query: string, alternateQueries: string[], subject: string, author: string, originalQuery: string }}
@@ -137,4 +142,4 @@ function extractBookSearchTerms(message) {
     };
 }
 
-export { cleanQuery, extractBookSearchTerms };
+export { cleanQuery, extractBookSearchTerms, isPreviousSearchFollowUp };

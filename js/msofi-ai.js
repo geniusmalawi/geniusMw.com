@@ -30,6 +30,7 @@ let attachedFileInstance = null;
 let attachedFilePreviewUrl = null;
 let pendingLibraryResults = null;
 let pendingLibraryQuery = null;
+let pendingLibraryOriginalQuery = '';
 let activeLibraryDocumentId = null;
 const activeLibraryActions = new Set();
 let activeBookPreviewUrl = null;
@@ -4148,14 +4149,11 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
             if (searchResult?.ok && searchResult.results?.length) {
                 pendingLibraryResults = searchResult.results;
                 pendingLibraryQuery = searchResult.query;
+                pendingLibraryOriginalQuery = state.originalQuery || searchResult.original_query || searchResult.query;
                 responseText = buildLibrarySelectionListHtml(searchResult.results, searchResult.query, searchResult.warning);
                 responseAllowsLibraryActions = true;
             } else if (state.results.length) {
                 responseText = buildLibrarySelectionListHtml(state.results, state.query);
-                responseAllowsLibraryActions = true;
-            } else if (searchResult?.ok && searchResult.searchState === 'indexing') {
-                pendingLibraryQuery = searchResult.query;
-                responseText = 'The library catalog is still being indexed. Ask “List them” again shortly to search the connected catalog.';
                 responseAllowsLibraryActions = true;
             } else {
                 responseText = searchResult?.ok
@@ -4220,6 +4218,7 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
                         activeLibraryDocumentId = selectedBook.id;
                         pendingLibraryResults = null;
                         pendingLibraryQuery = null;
+                        pendingLibraryOriginalQuery = messageText;
                         responseText = buildLibrarySelectionResultHtml(selectedBook, true);
                         responseAllowsLibraryActions = true;
                         if (selectedBook.preview_available) {
@@ -4232,15 +4231,15 @@ async function performMsofiSubmission(messageText, mode, options = {}) {
                 } else {
                     pendingLibraryResults = searchResult.results;
                     pendingLibraryQuery = libraryIntent.query;
+                    pendingLibraryOriginalQuery = messageText;
                     responseText = buildLibrarySelectionListHtml(searchResult.results, libraryIntent.query, searchResult.warning);
                     responseAllowsLibraryActions = true;
                 }
             } else if (searchResult.ok) {
                 pendingLibraryResults = null;
                 pendingLibraryQuery = libraryIntent.query;
-                responseText = searchResult.searchState === 'indexing'
-                    ? 'The library catalog is being indexed from its connected source. Please ask “List them” again shortly to see verified records.'
-                    : 'I couldn’t find a matching book in our library. Try another title, author or subject.';
+                pendingLibraryOriginalQuery = messageText;
+                responseText = 'I couldn’t find a matching document in the currently available Msofi AI Library records. More resources may be added as background indexing continues.';
             } else {
                 responseText = 'The book library is temporarily unavailable. Please try again shortly.';
             }

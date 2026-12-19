@@ -35,7 +35,7 @@ test("recognizes supported book formats and excludes unsupported files", () => {
   ]) {
     assert.equal(isSupportedDriveBook(mimeType), true);
   }
-  assert.equal(isSupportedDriveBook("image/png"), false);
+  assert.equal(isSupportedDriveBook("image/png"), true);
   assert.equal(isSupportedDriveBook("application/zip"), false);
 });
 
