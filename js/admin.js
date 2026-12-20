@@ -118,7 +118,15 @@ async function verifyAdminPrivileges() {
         .single();
     if (profileError) throw profileError;
 
-    if (profile?.role !== 'super_admin') {
+    const adminRoles = new Set([
+        'super_admin',
+        'admin',
+        'library_manager',
+        'academic_manager',
+        'support_admin',
+        'analytics_viewer'
+    ]);
+    if (!adminRoles.has(profile?.role)) {
         window.location.replace('../index.html');
         return false;
     }
@@ -489,10 +497,88 @@ function initializeAdvertisingModule() {
 // ==========================================
 async function loadControlConsole() {
     await Promise.all([
-        updatePlatformMetrics().catch(err => console.warn('Platform metrics unavailable:', err?.message || err)),
+        renderCommandCentreOverview().catch(err => console.warn('Command Centre overview unavailable:', err?.message || err)),
         fetchReportsQueue().catch(err => console.warn('Reports queue unavailable:', err?.message || err)),
         renderWorkspaceOverview().catch(err => console.warn('Workspace overview unavailable:', err?.message || err))
     ]);
+}
+
+async function callMsofiAdmin(body) {
+    const { data, error } = await supabase.functions.invoke('msofi-admin', { body });
+    if (error) throw new Error(error.message || 'The Command Centre service could not be reached.');
+    if (!data?.success) throw new Error(data?.error || 'The Command Centre service returned an unexpected response.');
+    return data;
+}
+
+function setCommandMetric(id, value) {
+    const element = document.getElementById(id);
+    if (element) element.textContent = Number.isFinite(Number(value)) ? Number(value).toLocaleString() : '-';
+}
+
+function renderCommandCentreOverview() {
+    const refreshButton = document.getElementById('command-refresh');
+    if (refreshButton) refreshButton.disabled = true;
+    return callMsofiAdmin({ action: 'command_overview' }).then((payload) => {
+        const metrics = payload.metrics || {};
+        setCommandMetric('metric-users', metrics.users);
+        setCommandMetric('metric-active-users', metrics.activeUsers);
+        setCommandMetric('metric-ai-today', metrics.aiRequestsToday);
+        setCommandMetric('metric-library-documents', metrics.libraryDocuments);
+        setCommandMetric('metric-indexed-documents', metrics.indexedDocuments);
+        setCommandMetric('metric-pending-documents', metrics.pendingDocuments);
+        setCommandMetric('metric-generated-documents', metrics.generatedDocuments);
+        setCommandMetric('metric-study-sets', metrics.studySets);
+
+        const roleBadge = document.getElementById('admin-role-badge');
+        if (roleBadge) roleBadge.textContent = payload.role === 'super_admin' ? 'Super Admin' : payload.role.replace(/_/g, ' ');
+
+        const alerts = [];
+        if (Number(metrics.failedDocuments) > 0) {
+            alerts.push({ title: 'Document indexing failures', detail: `${metrics.failedDocuments} failed document records require review.`, section: 'library' });
+        }
+        if (Number(metrics.pendingDocuments) > 0) {
+            alerts.push({ title: 'Documents awaiting processing', detail: `${metrics.pendingDocuments} documents are queued or processing.`, section: 'library' });
+        }
+        if (!alerts.length) {
+            alerts.push({ title: 'No operational alerts', detail: 'No failed or pending document records were reported.', section: 'dashboard' });
+        }
+        const alertCount = document.getElementById('command-alert-count');
+        if (alertCount) alertCount.textContent = String(alerts.length);
+        const alertContainer = document.getElementById('command-alerts');
+        if (alertContainer) {
+            alertContainer.innerHTML = alerts.map((alert) => `
+                <article>
+                    <strong>${escapeHtml(alert.title)}</strong>
+                    <p>${escapeHtml(alert.detail)}</p>
+                    <button type="button" data-admin-section-link="${escapeHtml(alert.section)}">Review</button>
+                </article>
+            `).join('');
+        }
+
+        const auditContainer = document.getElementById('command-recent-audit');
+        const auditRows = Array.isArray(payload.recent_audit) ? payload.recent_audit : [];
+        if (auditContainer) {
+            auditContainer.innerHTML = auditRows.length
+                ? auditRows.map((entry) => `
+                    <article>
+                        <strong>${escapeHtml(entry.action || 'Administrative action')}</strong>
+                        <p>${escapeHtml(entry.entity_type || 'Platform')}${entry.entity_id ? ` · ${escapeHtml(entry.entity_id)}` : ''}</p>
+                        <small>${entry.created_at ? escapeHtml(new Date(entry.created_at).toLocaleString()) : 'Timestamp unavailable'}</small>
+                    </article>
+                `).join('')
+                : '<p>No administrative activity has been recorded yet.</p>';
+        }
+
+        const healthBanner = document.getElementById('command-health-banner');
+        if (healthBanner) {
+            healthBanner.classList.toggle('is-warning', Number(metrics.failedDocuments) > 0);
+            healthBanner.textContent = Number(metrics.failedDocuments) > 0
+                ? `Platform data is available. ${metrics.failedDocuments} document failures require review.`
+                : `Platform data is available. Last updated ${new Date(payload.updated_at).toLocaleString()}.`;
+        }
+    }).finally(() => {
+        if (refreshButton) refreshButton.disabled = false;
+    });
 }
 
 async function initializeBusinessPagesModule() {
@@ -2052,25 +2138,15 @@ async function initializeUsersModule() {
                 return;
             }
 
-            const { data, error } = await supabase.auth.signUp({
+            await callMsofiAdmin({
+                action: 'user_create',
                 email,
                 password,
-                options: { data: { full_name: fullName } }
+                full_name: fullName,
+                phone,
+                role,
+                account_status: status
             });
-
-            if (error) throw error;
-            if (!data?.user?.id) throw new Error('User creation did not return a valid account.');
-
-            const { error: profileError } = await supabase
-                .from('profiles')
-                .update({
-                    phone: phone || null,
-                    role,
-                    account_status: status
-                })
-                .eq('id', data.user.id);
-
-            if (profileError) throw profileError;
 
             addForm.reset();
             closeAddUserModal();
@@ -2107,15 +2183,15 @@ async function loadUsersModule() {
     emptyState.style.display = 'none';
 
     try {
-        const { data, error } = await supabase
-            .from('profiles')
-            .select('id, full_name, email, phone, role, account_status, created_at, last_login, profile_photo, username')
-            .is('deleted_at', null)
-            .order('created_at', { ascending: false });
+        const response = await callMsofiAdmin({
+            action: 'users_list',
+            search: document.getElementById('user-search')?.value || '',
+            role: document.getElementById('user-role-filter')?.value || 'all',
+            status: document.getElementById('user-status-filter')?.value || 'all',
+            limit: 100
+        });
 
-        if (error) throw error;
-
-        usersModuleState.users = (data || []).map(user => ({
+        usersModuleState.users = (response.users || []).map(user => ({
             ...user,
             full_name: user.full_name || user.username || 'Unnamed user',
             account_status: user.account_status || 'active',
@@ -2345,8 +2421,15 @@ window.editUser = async (userId) => {
             account_status: status.trim()
         };
 
-        const { error } = await supabase.from('profiles').update(updatePayload).eq('id', userId);
-        if (error) throw error;
+        await callMsofiAdmin({
+            action: 'user_update',
+            user_id: userId,
+            full_name: updatePayload.full_name,
+            phone: updatePayload.phone,
+            email: updatePayload.email,
+            role: updatePayload.role,
+            account_status: updatePayload.account_status
+        });
 
         updateUserInState(userId, updatePayload);
         alert('User updated successfully.');
@@ -2361,8 +2444,11 @@ window.toggleUserStatus = async (userId, currentStatus) => {
     if (!confirmAction) return;
 
     try {
-        const { error } = await supabase.from('profiles').update({ account_status: nextStatus }).eq('id', userId);
-        if (error) throw error;
+        await callMsofiAdmin({
+            action: 'user_update',
+            user_id: userId,
+            account_status: nextStatus
+        });
 
         updateUserInState(userId, { account_status: nextStatus });
         alert(`User ${nextStatus === 'suspended' ? 'suspended' : 'reactivated'} successfully.`);
@@ -2376,8 +2462,12 @@ window.deleteUser = async (userId) => {
     if (!confirmAction) return;
 
     try {
-        const { error } = await supabase.from('profiles').update({ deleted_at: new Date().toISOString(), account_status: 'deleted' }).eq('id', userId);
-        if (error) throw error;
+        await callMsofiAdmin({
+            action: 'user_update',
+            user_id: userId,
+            account_status: 'deleted',
+            deleted_at: true
+        });
 
         usersModuleState.users = usersModuleState.users.filter(user => user.id !== userId);
         renderUserMetrics(usersModuleState.users);
@@ -2396,8 +2486,11 @@ window.changeUserRole = async (userId) => {
     if (nextRole === null) return;
 
     try {
-        const { error } = await supabase.from('profiles').update({ role: nextRole.trim() }).eq('id', userId);
-        if (error) throw error;
+        await callMsofiAdmin({
+            action: 'user_update',
+            user_id: userId,
+            role: nextRole.trim()
+        });
 
         updateUserInState(userId, { role: nextRole.trim() });
         alert('Role updated successfully.');
@@ -2426,8 +2519,11 @@ window.resetUserPassword = async (userId) => {
 
 window.verifyUserBusiness = async (userId) => {
     try {
-        const { error } = await supabase.from('profiles').update({ role: 'business', verification_status: 'approved' }).eq('id', userId);
-        if (error) throw error;
+        await callMsofiAdmin({
+            action: 'user_update',
+            user_id: userId,
+            role: 'business'
+        });
 
         updateUserInState(userId, { role: 'business', verification_status: 'approved' });
         alert('Business verification updated successfully.');
@@ -2438,8 +2534,11 @@ window.verifyUserBusiness = async (userId) => {
 
 window.verifyUserSeller = async (userId) => {
     try {
-        const { error } = await supabase.from('profiles').update({ role: 'seller', verification_status: 'approved' }).eq('id', userId);
-        if (error) throw error;
+        await callMsofiAdmin({
+            action: 'user_update',
+            user_id: userId,
+            role: 'seller'
+        });
 
         updateUserInState(userId, { role: 'seller', verification_status: 'approved' });
         alert('Seller verification updated successfully.');
@@ -2472,6 +2571,14 @@ function setupAdminNavigation() {
 
     buttons.forEach(button => {
         button.addEventListener('click', () => activateSection(button.dataset.adminSection));
+    });
+
+    document.querySelectorAll('[data-admin-section-link]').forEach(button => {
+        button.addEventListener('click', () => {
+            const target = button.dataset.adminSectionLink;
+            const navigation = document.querySelector(`.admin-nav-item[data-admin-section="${target}"]`);
+            if (navigation) navigation.click();
+        });
     });
 
     toggleButton?.addEventListener('click', () => {

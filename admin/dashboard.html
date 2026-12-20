@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Super Admin Console - Msofi AI</title>
+    <title>Msofi AI Command Centre</title>
     <meta name="robots" content="noindex, nofollow">
 
     <!-- Favicon Links -->
@@ -11,7 +11,7 @@
     <link rel="apple-touch-icon" href="../assets/Icon.png?v=2">
 
     <!-- Stylesheets -->
-    <link rel="stylesheet" href="../css/style.css?v=2026.1.11">
+    <link rel="stylesheet" href="../css/style.css?v=2026.12.20.2">
 </head>
 <body>
     <div id="admin-splash" class="splash-screen">
@@ -29,94 +29,75 @@
                 </a>
                 <div>
                     <div class="admin-brand-title">Msofi AI</div>
-                    <div class="admin-brand-subtitle">Enterprise Admin</div>
+                    <div class="admin-brand-subtitle">Command Centre</div>
                 </div>
             </div>
 
             <button id="admin-sidebar-toggle" class="admin-mobile-toggle" type="button">☰</button>
 
             <div class="sidebar-nav-group">
-                <div class="sidebar-group-title">Workspace</div>
-                <button class="admin-nav-item active" data-admin-section="dashboard" type="button">📊 Overview</button>
-                <button class="admin-nav-item" data-admin-section="library" type="button">📚 Msofi Library</button>
-                <button class="admin-nav-item" data-admin-section="users" type="button">👥 Users</button>
-                <button class="admin-nav-item" data-admin-section="payments" type="button">💳 Payments</button>
-                <button class="admin-nav-item" data-admin-section="reports" type="button">📈 Reports</button>
-                <button class="admin-nav-item" data-admin-section="notifications" type="button">🔔 Notifications</button>
-                <button class="admin-nav-item" data-admin-section="settings" type="button">⚙️ Settings</button>
-                <button class="admin-nav-item" data-admin-section="security" type="button">🛡️ Security</button>
+                <div class="sidebar-group-title">Overview</div>
+                <button class="admin-nav-item active" data-admin-section="dashboard" type="button">Executive Dashboard</button>
+                <button class="admin-nav-item" data-admin-section="reports" type="button">Platform Analytics</button>
+                <div class="sidebar-group-title">People</div>
+                <button class="admin-nav-item" data-admin-section="users" type="button">User Management</button>
+                <button class="admin-nav-item" data-admin-section="security" type="button">Roles &amp; Audit</button>
+                <div class="sidebar-group-title">AI &amp; Library</div>
+                <button class="admin-nav-item" data-admin-section="library" type="button">Library Management</button>
+                <button class="admin-nav-item" data-admin-section="settings" type="button">AI &amp; Platform Settings</button>
+                <div class="sidebar-group-title">Operations</div>
+                <button class="admin-nav-item" data-admin-section="payments" type="button">Payments</button>
+                <button class="admin-nav-item" data-admin-section="notifications" type="button">Notifications</button>
             </div>
         </aside>
 
         <main class="admin-main">
             <header class="admin-topbar luxury-card">
                 <div>
-                    <div class="admin-topbar-title">Super Admin Control Panel</div>
-                    <div class="admin-topbar-subtitle">Professional operations dashboard for the Msofi AI platform</div>
+                    <div class="admin-topbar-title">Msofi AI Command Centre</div>
+                    <div class="admin-topbar-subtitle">Secure platform, AI, library and academic operations</div>
                 </div>
                 <div class="admin-topbar-actions">
                     <div class="admin-user-pill">
-                        <span class="badge badge-danger">Class 1 Admin</span>
+                        <span class="badge badge-danger" id="admin-role-badge">Administrator</span>
                         <span style="font-size: 12px; color: var(--text-muted);">Secure Access</span>
                     </div>
                     <a href="/" class="btn-secondary" style="padding: 8px 16px; font-size: 12px;">Exit</a>
                 </div>
             </header>
 
-            <section id="admin-section-dashboard" class="admin-panel-section">
+            <section id="admin-section-dashboard" class="admin-panel-section msofi-command-section">
                 <div class="section-toolbar">
                     <div>
-                        <h2>Executive Overview</h2>
-                        <p>Manage Msofi AI access, user accounts, subscriptions, and essential platform operations.</p>
+                        <h2>Executive Dashboard</h2>
+                        <p>Live platform operations grounded in the connected Msofi AI databases.</p>
                     </div>
                     <div class="section-toolbar-actions">
-                        <button class="btn-secondary" type="button">Refresh</button>
-                        <button class="btn-primary" type="button">Create Report</button>
+                        <button class="btn-secondary" type="button" id="command-refresh">Refresh</button>
+                        <button class="btn-primary" type="button" data-admin-section-link="users">Manage Users</button>
                     </div>
                 </div>
 
-                <div class="metrics-grid">
-                    <div class="luxury-card metric-card">
-                        <span>Total Users</span>
-                        <strong id="metric-users">-</strong>
-                    </div>
-                    <div class="luxury-card metric-card">
-                        <span>Primary Product</span>
-                        <strong>Msofi AI</strong>
-                    </div>
+                <div id="command-health-banner" class="msofi-command-health" aria-live="polite">Loading live platform status…</div>
+                <div class="msofi-command-metrics" id="command-metrics">
+                    <article><span>Total users</span><strong id="metric-users">-</strong><small>Registered accounts</small></article>
+                    <article><span>Active users</span><strong id="metric-active-users">-</strong><small>Seen in the last 30 days</small></article>
+                    <article><span>AI requests today</span><strong id="metric-ai-today">-</strong><small>Actual chat history</small></article>
+                    <article><span>Library documents</span><strong id="metric-library-documents">-</strong><small>All indexed source records</small></article>
+                    <article><span>Indexed documents</span><strong id="metric-indexed-documents">-</strong><small>Available for search</small></article>
+                    <article><span>Pending documents</span><strong id="metric-pending-documents">-</strong><small>Queued or processing</small></article>
+                    <article><span>Generated files</span><strong id="metric-generated-documents">-</strong><small>User-created documents</small></article>
+                    <article><span>Study sets</span><strong id="metric-study-sets">-</strong><small>Flashcards, quizzes and plans</small></article>
                 </div>
 
-                <div class="dashboard-grid">
-                    <section class="luxury-card">
-                        <h3>Workspace Summary</h3>
-                        <div id="workspace-summary-list" style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px;"></div>
+                <div class="msofi-command-grid">
+                    <section class="msofi-command-card">
+                        <div class="msofi-command-card-heading"><h3>Operational alerts</h3><span id="command-alert-count">-</span></div>
+                        <div id="command-alerts" class="msofi-command-list">Loading operational alerts…</div>
                     </section>
-                    <section class="luxury-card">
-                        <h3>Quick Actions</h3>
-                        <div id="workspace-quick-actions" style="display: grid; gap: 10px; margin-top: 16px;"></div>
-                    </section>
-                </div>
-
-                <div class="dashboard-grid">
-                    <section class="luxury-card">
-                        <h3>Recent Activity</h3>
-                        <div id="recent-activity-list" style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px;"></div>
-                    </section>
-                    <section class="luxury-card">
-                        <h3>Module Health</h3>
-                        <div id="workspace-module-health" style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px;"></div>
-                    </section>
-                </div>
-
-                <div class="dashboard-grid">
-                    <section class="luxury-card">
-                        <h3>Msofi AI Workspace</h3>
-                        <p style="margin-top: 12px; color: var(--text-muted);">Msofi AI remains the platform's only product, with chat, saved history, files, voice input, and supported creative tools.</p>
-                        <a class="btn-primary" href="../pages/msofi-ai.html" style="display:inline-flex; margin-top:16px; text-decoration:none;">Open Msofi AI</a>
-                    </section>
-                    <section class="luxury-card">
-                        <h3>Payment Verifications</h3>
-                        <div id="admin-payments-queue" style="display: flex; flex-direction: column; gap: 16px; margin-top: 16px;"></div>
+                    <section class="msofi-command-card">
+                        <div class="msofi-command-card-heading"><h3>Recent administrator activity</h3><button type="button" data-admin-section-link="security">View audit</button></div>
+                        <div id="command-recent-audit" class="msofi-command-list">Loading audit records…</div>
                     </section>
                 </div>
             </section>
@@ -363,6 +344,6 @@
         </main>
     </div>
 
-    <script type="module" src="../js/admin.js?v=2026.12.17.1"></script>
+    <script type="module" src="../js/admin.js?v=2026.12.20.2"></script>
 </body>
 </html>
