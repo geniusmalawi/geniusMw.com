@@ -2810,118 +2810,150 @@ header.luxury-card > .container > nav {
 /* ==========================================
    11. ADMIN CONSOLE UI RESTORATION
    ========================================== */
-.admin-shell {
-    display: grid;
-    grid-template-columns: 280px 1fr;
-    gap: 24px;
-    min-height: 100vh;
-    padding: 24px;
+body.msofi-admin-page {
+    --chat-main: #f7f8fb;
+    --chat-sidebar: #f1f3f6;
+    --chat-surface: #ffffff;
+    --chat-surface-muted: #f5f7fa;
+    --chat-text: #202a38;
+    --chat-muted: #667487;
+    --chat-border: #e1e6ed;
+    --chat-hover: #e8edf4;
+    --chat-accent: #2868c8;
+    --chat-accent-soft: #e9f1fc;
+    --chat-shadow: 0 10px 28px rgba(31, 48, 73, 0.1);
+    background: var(--chat-main);
+    color: var(--chat-text);
+    font-family: var(--font-msofi);
 }
 
-.admin-sidebar {
+html[data-msofi-theme="dark"] body.msofi-admin-page {
+    --chat-main: #171a20;
+    --chat-sidebar: #1d2128;
+    --chat-surface: #222730;
+    --chat-surface-muted: #292f39;
+    --chat-text: #e9edf4;
+    --chat-muted: #a4afbd;
+    --chat-border: #363e4a;
+    --chat-hover: #303743;
+    --chat-accent: #8bbaff;
+    --chat-accent-soft: #293a52;
+    --chat-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
+}
+
+body.msofi-admin-page .admin-shell {
+    display: grid;
+    grid-template-columns: 280px minmax(0, 1fr);
+    gap: 18px;
+    min-height: 100vh;
+    padding: 18px;
+    background: var(--chat-main);
+}
+
+body.msofi-admin-page .admin-shell.sidebar-collapsed {
+    grid-template-columns: 92px minmax(0, 1fr);
+}
+
+body.msofi-admin-page .admin-sidebar {
     position: sticky;
-    top: 24px;
+    top: 18px;
     align-self: start;
-    background: rgba(10, 10, 12, 0.96);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: var(--radius-xl);
-    box-shadow: 0 20px 55px rgba(0, 0, 0, 0.35);
-    padding: 24px 20px;
-    min-height: calc(100vh - 48px);
+    background: var(--chat-sidebar);
+    border: 1px solid var(--chat-border);
+    border-radius: 14px;
+    box-shadow: var(--chat-shadow);
+    padding: 16px 12px;
+    min-height: calc(100vh - 36px);
     overflow: hidden;
 }
 
-.admin-sidebar-brand {
+body.msofi-admin-page .admin-sidebar-brand {
     display: flex;
     align-items: center;
-    gap: 14px;
-    margin-bottom: 24px;
-    padding-bottom: 18px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    gap: 10px;
+    margin-bottom: 14px;
+    padding: 4px 4px 14px;
+    border-bottom: 1px solid var(--chat-border);
 }
 
-.admin-sidebar-brand img {
-    width: 48px;
-    height: 48px;
-    border-radius: 14px;
+body.msofi-admin-page .admin-sidebar-brand img {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
     object-fit: cover;
-    filter: drop-shadow(0 0 18px rgba(212, 175, 55, 0.25));
 }
 
-.admin-brand-title {
-    color: var(--text-primary);
-    font-size: 1rem;
+body.msofi-admin-page .admin-brand-title {
+    color: var(--chat-text);
+    font-size: 14px;
     font-weight: 700;
-    letter-spacing: 0.02em;
 }
 
-.admin-brand-subtitle {
-    color: var(--text-muted);
-    font-size: 0.8rem;
-    line-height: 1.5;
+body.msofi-admin-page .admin-brand-subtitle {
+    color: var(--chat-muted);
+    font-size: 11px;
+    line-height: 1.35;
 }
 
-.admin-mobile-toggle {
-    display: none;
-    position: fixed;
-    top: 24px;
-    left: 24px;
-    z-index: 10010;
-    width: 44px;
-    height: 44px;
-    border-radius: 14px;
-    background: rgba(255, 255, 255, 0.08);
-    color: var(--text-primary);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+body.msofi-admin-page .admin-mobile-toggle {
+    display: inline-flex;
+    width: 34px;
+    height: 34px;
+    margin: 0 4px 12px;
+    border-radius: 8px;
+    background: var(--chat-surface);
+    color: var(--chat-text);
+    border: 1px solid var(--chat-border);
     cursor: pointer;
-    transition: var(--transition-smooth);
+    transition: background-color 160ms ease, border-color 160ms ease;
     align-items: center;
     justify-content: center;
-    font-size: 1.15rem;
+    font-size: 14px;
 }
 
-.admin-mobile-toggle:hover {
-    background: rgba(255, 255, 255, 0.12);
+body.msofi-admin-page .admin-mobile-toggle:hover {
+    background: var(--chat-hover);
+    border-color: var(--chat-accent);
 }
 
-.sidebar-nav-group {
+body.msofi-admin-page .sidebar-nav-group {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    max-height: calc(100vh - 240px);
+    max-height: calc(100vh - 170px);
     overflow-y: auto;
     padding-right: 4px;
 }
 
-.sidebar-nav-group::-webkit-scrollbar {
-    width: 8px;
+body.msofi-admin-page .sidebar-nav-group::-webkit-scrollbar {
+    width: 6px;
 }
 
-.sidebar-nav-group::-webkit-scrollbar-thumb {
-    background: rgba(212, 175, 55, 0.2);
+body.msofi-admin-page .sidebar-nav-group::-webkit-scrollbar-thumb {
+    background: var(--chat-border);
     border-radius: 999px;
 }
 
-.sidebar-group-title {
-    font-size: 0.78rem;
-    color: var(--text-muted);
+body.msofi-admin-page .sidebar-group-title {
+    font-size: 10px;
+    color: var(--chat-muted);
     text-transform: uppercase;
-    letter-spacing: 1px;
-    margin-bottom: 12px;
+    letter-spacing: .08em;
+    margin: 8px 8px 4px;
 }
 
-.admin-nav-item {
+body.msofi-admin-page .admin-nav-item {
     width: 100%;
     border: none;
     background: transparent;
-    color: var(--text-secondary);
-    border-radius: var(--radius-md);
-    padding: 14px 16px;
+    color: var(--chat-muted);
+    border-radius: 8px;
+    padding: 8px 9px;
     text-align: left;
     display: flex;
     align-items: center;
     gap: 10px;
-    font-size: 0.95rem;
+    font-size: 12px;
     cursor: pointer;
     transition: var(--transition-smooth);
     white-space: nowrap;
@@ -2929,232 +2961,299 @@ header.luxury-card > .container > nav {
     text-overflow: ellipsis;
 }
 
-.admin-nav-item:hover {
-    background: rgba(255, 255, 255, 0.06);
-    color: var(--text-primary);
+body.msofi-admin-page .admin-nav-item:hover {
+    background: var(--chat-hover);
+    color: var(--chat-text);
 }
 
-.admin-nav-item.active {
-    background: linear-gradient(135deg, rgba(212, 175, 55, 0.16), rgba(255, 255, 255, 0.05));
-    color: var(--text-primary);
-    border: 1px solid rgba(212, 175, 55, 0.22);
+body.msofi-admin-page .admin-nav-item.active {
+    background: var(--chat-accent-soft);
+    color: var(--chat-accent);
+    border: 1px solid color-mix(in srgb, var(--chat-accent) 28%, var(--chat-border));
 }
 
-.admin-main {
+body.msofi-admin-page .admin-main {
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    gap: 14px;
 }
 
-.admin-topbar {
+body.msofi-admin-page .admin-nav-icon {
+    display: inline-grid;
+    width: 18px;
+    height: 18px;
+    place-items: center;
+    flex: 0 0 18px;
+    color: var(--chat-accent);
+    font-size: 15px;
+}
+
+body.msofi-admin-page .admin-shell.sidebar-collapsed .admin-sidebar-brand div,
+body.msofi-admin-page .admin-shell.sidebar-collapsed .admin-nav-item > span:not(.admin-nav-icon),
+body.msofi-admin-page .admin-shell.sidebar-collapsed .sidebar-group-title {
+    display: none;
+}
+
+body.msofi-admin-page .admin-shell.sidebar-collapsed .admin-sidebar-brand {
+    justify-content: center;
+}
+
+body.msofi-admin-page .admin-shell.sidebar-collapsed .admin-nav-item {
+    justify-content: center;
+    padding-inline: 6px;
+}
+
+body.msofi-admin-page .admin-topbar {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 24px;
-    padding: 28px 32px;
-    min-height: 120px;
-    border-radius: var(--radius-xl);
-    background: rgba(18, 18, 22, 0.94);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    gap: 16px;
+    padding: 12px 18px;
+    min-height: 64px;
+    border-radius: 12px;
+    background: var(--chat-surface);
+    border: 1px solid var(--chat-border);
     position: sticky;
-    top: 24px;
+    top: 18px;
     z-index: 1002;
-    backdrop-filter: blur(18px);
+    box-shadow: none;
 }
 
-.admin-topbar-title {
-    font-size: 1.75rem;
-    line-height: 1.05;
-    letter-spacing: 0.02em;
-    color: var(--text-primary);
+body.msofi-admin-page .admin-topbar-title {
+    font-size: 16px;
+    line-height: 1.2;
+    font-weight: 650;
+    color: var(--chat-text);
 }
 
-.admin-topbar-subtitle {
-    font-size: 0.95rem;
-    color: var(--text-muted);
+body.msofi-admin-page .admin-topbar-subtitle {
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--chat-muted);
     max-width: 620px;
 }
 
-.admin-topbar-actions {
+body.msofi-admin-page .admin-topbar-actions {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
-.admin-user-pill {
+body.msofi-admin-page .admin-user-pill {
     display: inline-flex;
     align-items: center;
     gap: 12px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--chat-surface-muted);
+    border: 1px solid var(--chat-border);
     border-radius: 999px;
-    padding: 12px 16px;
+    padding: 7px 10px;
 }
 
-.section-toolbar {
+body.msofi-admin-page .admin-global-search {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: min(280px, 28vw);
+    min-height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--chat-border);
+    border-radius: 8px;
+    background: var(--chat-surface-muted);
+    color: var(--chat-muted);
+}
+
+body.msofi-admin-page .admin-global-search input {
+    width: 100%;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--chat-text);
+    font: inherit;
+    font-size: 12px;
+}
+
+body.msofi-admin-page .admin-theme-toggle {
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--chat-border);
+    border-radius: 8px;
+    background: var(--chat-surface);
+    color: var(--chat-text);
+    cursor: pointer;
+}
+
+body.msofi-admin-page .section-toolbar {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
     gap: 20px;
     flex-wrap: wrap;
-    margin-bottom: 18px;
+    margin-bottom: 14px;
 }
 
-.section-toolbar h2 {
-    margin-bottom: 8px;
-    font-size: 1.7rem;
-    color: var(--text-primary);
+body.msofi-admin-page .section-toolbar h2 {
+    margin-bottom: 4px;
+    font-size: 20px;
+    color: var(--chat-text);
 }
 
-.section-toolbar p {
-    color: var(--text-muted);
+body.msofi-admin-page .section-toolbar p {
+    color: var(--chat-muted);
     max-width: 760px;
     line-height: 1.7;
 }
 
-.section-toolbar-actions {
+body.msofi-admin-page .section-toolbar-actions {
     display: flex;
-    gap: 12px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
-.metrics-grid {
+body.msofi-admin-page .metrics-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 18px;
-    margin-bottom: 24px;
+    gap: 12px;
+    margin-bottom: 14px;
 }
 
-.metric-card {
-    min-height: 150px;
+body.msofi-admin-page .metric-card {
+    min-height: 112px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     gap: 14px;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(212, 175, 55, 0.05));
-    border: 1px solid rgba(212, 175, 55, 0.14);
+    background: var(--chat-surface);
+    border: 1px solid var(--chat-border);
+    border-radius: 12px;
+    box-shadow: none;
 }
 
-.metric-card span {
+body.msofi-admin-page .metric-card span {
     display: block;
-    color: var(--text-muted);
-    font-size: 0.95rem;
+    color: var(--chat-muted);
+    font-size: 11px;
 }
 
-.metric-card strong {
-    font-size: 2rem;
-    color: var(--text-primary);
+body.msofi-admin-page .metric-card strong {
+    font-size: 24px;
+    color: var(--chat-text);
     letter-spacing: 0.01em;
 }
 
-.dashboard-grid {
+body.msofi-admin-page .dashboard-grid {
     display: grid;
     grid-template-columns: 2fr 1fr;
-    gap: 24px;
+    gap: 14px;
     align-items: start;
 }
 
-.dashboard-grid > section {
-    min-height: 360px;
+body.msofi-admin-page .dashboard-grid > section {
+    min-height: 260px;
 }
 
-.luxury-card h3,
-.luxury-card h4 {
-    color: var(--text-primary);
-    margin-bottom: 16px;
+body.msofi-admin-page .luxury-card h3,
+body.msofi-admin-page .luxury-card h4 {
+    color: var(--chat-text);
+    margin-bottom: 12px;
 }
 
-.placeholder-card {
-    min-height: 240px;
-    background: rgba(255, 255, 255, 0.02);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+body.msofi-admin-page .placeholder-card {
+    min-height: 220px;
+    background: var(--chat-surface);
+    border: 1px solid var(--chat-border);
 }
 
-.placeholder-card p {
-    color: var(--text-muted);
+body.msofi-admin-page .placeholder-card p {
+    color: var(--chat-muted);
     line-height: 1.8;
 }
 
-.form-control {
-    min-height: 46px;
-    border-radius: var(--radius-md);
+body.msofi-admin-page .form-control {
+    min-height: 38px;
+    border: 1px solid var(--chat-border);
+    border-radius: 8px;
+    background: var(--chat-surface);
+    color: var(--chat-text);
 }
 
-textarea.form-control {
+body.msofi-admin-page textarea.form-control {
     min-height: 120px;
     resize: vertical;
 }
 
-.btn-secondary,
-.btn-primary {
-    min-height: 44px;
+body.msofi-admin-page .btn-secondary,
+body.msofi-admin-page .btn-primary {
+    min-height: 34px;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
 }
 
-.msofi-command-section {
+body.msofi-admin-page .msofi-command-section {
     min-width: 0;
 }
 
-.msofi-command-health {
+body.msofi-admin-page .msofi-command-health {
     margin: 0 0 16px;
     padding: 12px 14px;
-    border: 1px solid rgba(46, 160, 67, 0.28);
+    border: 1px solid color-mix(in srgb, #2ea043 28%, var(--chat-border));
     border-radius: 10px;
-    background: rgba(46, 160, 67, 0.08);
-    color: var(--text-primary);
+    background: color-mix(in srgb, #2ea043 8%, var(--chat-surface));
+    color: var(--chat-text);
     font-size: 13px;
 }
 
-.msofi-command-health.is-warning {
-    border-color: rgba(226, 28, 38, 0.32);
-    background: rgba(226, 28, 38, 0.08);
+body.msofi-admin-page .msofi-command-health.is-warning {
+    border-color: color-mix(in srgb, #d34b60 32%, var(--chat-border));
+    background: color-mix(in srgb, #d34b60 8%, var(--chat-surface));
 }
 
-.msofi-command-metrics {
+body.msofi-admin-page .msofi-command-metrics {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
     margin-bottom: 18px;
 }
 
-.msofi-command-metrics article,
-.msofi-command-card {
-    border: 1px solid rgba(255, 255, 255, 0.08);
+body.msofi-admin-page .msofi-command-metrics article,
+body.msofi-admin-page .msofi-command-card {
+    border: 1px solid var(--chat-border);
     border-radius: 12px;
-    background: rgba(255, 255, 255, 0.035);
+    background: var(--chat-surface);
 }
 
-.msofi-command-metrics article {
+body.msofi-admin-page .msofi-command-metrics article {
     display: grid;
     gap: 6px;
-    min-height: 118px;
-    padding: 14px;
+    min-height: 100px;
+    padding: 12px;
 }
 
-.msofi-command-metrics span,
-.msofi-command-metrics small {
-    color: var(--text-muted);
-    font-size: 11px;
+body.msofi-admin-page .msofi-command-metrics span,
+body.msofi-admin-page .msofi-command-metrics small {
+    color: var(--chat-muted);
+    font-size: 10px;
 }
 
-.msofi-command-metrics strong {
-    color: var(--text-primary);
-    font-size: 26px;
+body.msofi-admin-page .msofi-command-metrics strong {
+    color: var(--chat-text);
+    font-size: 22px;
     line-height: 1;
 }
 
-.msofi-command-grid {
+body.msofi-admin-page .msofi-command-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px;
 }
 
-.msofi-command-card {
-    min-height: 250px;
-    padding: 16px;
+body.msofi-admin-page .msofi-command-card {
+    min-height: 220px;
+    padding: 14px;
 }
 
-.msofi-command-card-heading {
+body.msofi-admin-page .msofi-command-card-heading {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -3162,60 +3261,132 @@ textarea.form-control {
     margin-bottom: 12px;
 }
 
-.msofi-command-card-heading h3 {
+body.msofi-admin-page .msofi-command-card-heading h3 {
     margin: 0;
-    font-size: 15px;
+    font-size: 14px;
 }
 
-.msofi-command-card-heading span {
-    color: var(--text-muted);
-    font-size: 12px;
+body.msofi-admin-page .msofi-command-card-heading p {
+    margin: 3px 0 0;
+    color: var(--chat-muted);
+    font-size: 11px;
 }
 
-.msofi-command-card-heading button,
-.msofi-command-list button {
+body.msofi-admin-page .msofi-command-card-heading span {
+    color: var(--chat-muted);
+    font-size: 11px;
+}
+
+body.msofi-admin-page .msofi-command-card-heading button,
+body.msofi-admin-page .msofi-command-list button {
     min-height: 30px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    border: 1px solid var(--chat-border);
     border-radius: 7px;
     padding: 4px 9px;
-    background: transparent;
-    color: var(--text-primary);
+    background: var(--chat-surface);
+    color: var(--chat-text);
     cursor: pointer;
     font-size: 11px;
 }
 
-.msofi-command-list {
+body.msofi-admin-page .msofi-command-list {
     display: grid;
     gap: 8px;
 }
 
-.msofi-command-list article {
+body.msofi-admin-page .msofi-command-list article {
     display: grid;
     gap: 3px;
     padding: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--chat-border);
     border-radius: 9px;
 }
 
-.msofi-command-list strong {
-    color: var(--text-primary);
+body.msofi-admin-page .msofi-command-list strong {
+    color: var(--chat-text);
     font-size: 12px;
 }
 
-.msofi-command-list p,
-.msofi-command-list small {
+body.msofi-admin-page .msofi-command-list p,
+body.msofi-admin-page .msofi-command-list small {
     margin: 0;
-    color: var(--text-muted);
+    color: var(--chat-muted);
     font-size: 11px;
 }
 
+body.msofi-admin-page .msofi-command-analytics {
+    margin-top: 14px;
+}
+
+body.msofi-admin-page .msofi-command-range {
+    display: flex;
+    gap: 4px;
+}
+
+body.msofi-admin-page .msofi-command-range button {
+    min-width: 38px;
+}
+
+body.msofi-admin-page .msofi-command-range button[aria-current="true"] {
+    border-color: var(--chat-accent);
+    background: var(--chat-accent-soft);
+    color: var(--chat-accent);
+}
+
+body.msofi-admin-page .msofi-command-analytics-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+body.msofi-admin-page .msofi-command-chart {
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--chat-border);
+    border-radius: 10px;
+    background: var(--chat-surface-muted);
+}
+
+body.msofi-admin-page .msofi-command-chart-heading {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+body.msofi-admin-page .msofi-command-chart-heading strong {
+    color: var(--chat-text);
+    font-size: 12px;
+}
+
+body.msofi-admin-page .msofi-command-chart-heading span {
+    color: var(--chat-muted);
+    font-size: 10px;
+}
+
+body.msofi-admin-page .msofi-command-chart-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 3px;
+    height: 92px;
+    padding-top: 8px;
+}
+
+body.msofi-admin-page .msofi-command-chart-bar {
+    flex: 1;
+    min-width: 2px;
+    border-radius: 3px 3px 1px 1px;
+    background: var(--chat-accent);
+    opacity: .78;
+}
+
 @media (max-width: 1200px) {
-    .admin-shell {
+    body.msofi-admin-page .admin-shell {
         grid-template-columns: 1fr;
         padding: 20px;
     }
 
-    .admin-sidebar {
+    body.msofi-admin-page .admin-sidebar {
         position: relative;
         top: 0;
         min-height: auto;
@@ -3225,52 +3396,53 @@ textarea.form-control {
         margin-bottom: 20px;
     }
 
-    .admin-topbar {
+    body.msofi-admin-page .admin-topbar {
         flex-direction: column;
         align-items: flex-start;
     }
 
-    .dashboard-grid {
+    body.msofi-admin-page .dashboard-grid {
         grid-template-columns: 1fr;
     }
 
-    .metrics-grid {
+    body.msofi-admin-page .metrics-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .msofi-command-metrics {
+    body.msofi-admin-page .msofi-command-metrics {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
 @media (max-width: 768px) {
-    .admin-shell {
+    body.msofi-admin-page .admin-shell {
         padding: 16px 12px 24px;
     }
 
-    .admin-topbar {
+    body.msofi-admin-page .admin-topbar {
         padding: 22px 20px;
     }
 
-    .metrics-grid {
+    body.msofi-admin-page .metrics-grid {
         grid-template-columns: 1fr;
     }
 
-    .msofi-command-metrics,
-    .msofi-command-grid {
+    body.msofi-admin-page .msofi-command-metrics,
+    body.msofi-admin-page .msofi-command-grid,
+    body.msofi-admin-page .msofi-command-analytics-grid {
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .section-toolbar {
+    body.msofi-admin-page .section-toolbar {
         gap: 14px;
     }
 
-    .admin-nav-item {
+    body.msofi-admin-page .admin-nav-item {
         padding: 12px 14px;
         font-size: 0.9rem;
     }
 
-    .admin-sidebar {
+    body.msofi-admin-page .admin-sidebar {
         position: fixed;
         inset: 0 auto auto 0;
         width: min(320px, 100%);
@@ -3284,24 +3456,24 @@ textarea.form-control {
         overflow-y: auto;
     }
 
-    .admin-sidebar.collapsed {
+    body.msofi-admin-page .admin-sidebar.collapsed {
         transform: translateX(0);
     }
 
-    .admin-mobile-toggle {
+    body.msofi-admin-page .admin-mobile-toggle {
         display: inline-flex;
     }
 
-    .admin-main {
+    body.msofi-admin-page .admin-main {
         padding-top: 72px;
     }
 
-    .admin-topbar-actions {
+    body.msofi-admin-page .admin-topbar-actions {
         width: 100%;
         justify-content: space-between;
     }
 
-    .section-toolbar-actions {
+    body.msofi-admin-page .section-toolbar-actions {
         width: 100%;
         justify-content: flex-start;
     }

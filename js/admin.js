@@ -515,10 +515,32 @@ function setCommandMetric(id, value) {
     if (element) element.textContent = Number.isFinite(Number(value)) ? Number(value).toLocaleString() : '-';
 }
 
+function renderCommandAnalytics(activity = {}, range = 30) {
+    const container = document.getElementById('command-analytics');
+    if (!container) return;
+    const metric = (label, values) => `
+        <article class="msofi-command-chart">
+            <div class="msofi-command-chart-heading"><strong>${escapeHtml(label)}</strong><span>Last ${range} days</span></div>
+            <div class="msofi-command-chart-bars" aria-hidden="true">
+                ${values.map((value) => {
+                    const max = Math.max(1, ...values);
+                    return `<span class="msofi-command-chart-bar" style="height:${Math.max(4, Math.round(value / max * 100))}%"></span>`;
+                }).join('')}
+            </div>
+        </article>
+    `;
+    container.innerHTML = [
+        metric('Registered users', activity.users || []),
+        metric('AI requests', activity.ai || []),
+        metric('Library records', activity.library || []),
+        metric('Study activity', activity.study || [])
+    ].join('');
+}
+
 function renderCommandCentreOverview() {
     const refreshButton = document.getElementById('command-refresh');
     if (refreshButton) refreshButton.disabled = true;
-    return callMsofiAdmin({ action: 'command_overview' }).then((payload) => {
+    return callMsofiAdmin({ action: 'command_overview', range: 30 }).then((payload) => {
         const metrics = payload.metrics || {};
         setCommandMetric('metric-users', metrics.users);
         setCommandMetric('metric-active-users', metrics.activeUsers);
@@ -576,6 +598,7 @@ function renderCommandCentreOverview() {
                 ? `Platform data is available. ${metrics.failedDocuments} document failures require review.`
                 : `Platform data is available. Last updated ${new Date(payload.updated_at).toLocaleString()}.`;
         }
+        renderCommandAnalytics(payload.activity || {}, 30);
     }).finally(() => {
         if (refreshButton) refreshButton.disabled = false;
     });
@@ -2552,6 +2575,7 @@ function setupAdminNavigation() {
     const sections = Array.from(document.querySelectorAll('.admin-panel-section'));
     const sidebar = document.querySelector('.admin-sidebar');
     const toggleButton = document.getElementById('admin-sidebar-toggle');
+    const shell = document.querySelector('.admin-shell');
 
     const activateSection = (sectionKey) => {
         sections.forEach(section => {
@@ -2582,7 +2606,52 @@ function setupAdminNavigation() {
     });
 
     toggleButton?.addEventListener('click', () => {
-        sidebar?.classList.toggle('collapsed');
+        const collapsed = shell?.classList.toggle('sidebar-collapsed');
+        sidebar?.classList.toggle('collapsed', Boolean(collapsed));
+        toggleButton.setAttribute('aria-expanded', String(!collapsed));
+        toggleButton.setAttribute('aria-label', collapsed ? 'Expand command-centre sidebar' : 'Collapse command-centre sidebar');
+    });
+
+    const themeToggle = document.getElementById('admin-theme-toggle');
+    const syncTheme = () => {
+        const dark = document.documentElement.dataset.msofiTheme === 'dark';
+        themeToggle?.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
+        themeToggle?.setAttribute('title', dark ? 'Switch to light theme' : 'Switch to dark theme');
+    };
+    themeToggle?.addEventListener('click', () => {
+        const next = document.documentElement.dataset.msofiTheme === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.msofiTheme = next;
+        try {
+            localStorage.setItem('msofi_ai_theme', next);
+        } catch (error) {
+            console.warn('Unable to persist admin theme:', error);
+        }
+        syncTheme();
+    });
+    syncTheme();
+
+    const globalSearch = document.getElementById('admin-global-search');
+    globalSearch?.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        const query = globalSearch.value.trim().toLowerCase();
+        const target = query.includes('user') ? 'users'
+            : query.includes('library') || query.includes('document') ? 'library'
+                : query.includes('audit') || query.includes('security') ? 'security'
+                    : query.includes('analytic') || query.includes('report') ? 'reports'
+                        : 'dashboard';
+        document.querySelector(`.admin-nav-item[data-admin-section="${target}"]`)?.click();
+    });
+
+    document.querySelectorAll('[data-admin-chart-range]').forEach(button => {
+        button.addEventListener('click', () => {
+            document.querySelectorAll('[data-admin-chart-range]').forEach(candidate => candidate.removeAttribute('aria-current'));
+            button.setAttribute('aria-current', 'true');
+            callMsofiAdmin({
+                action: 'command_overview',
+                range: Number(button.dataset.adminChartRange || 30)
+            }).then((payload) => renderCommandAnalytics(payload.activity || {}, Number(button.dataset.adminChartRange || 30)))
+                .catch((error) => console.warn('Unable to load admin analytics:', error?.message || error));
+        });
     });
 
     const initialSection = (location.hash || '#dashboard').replace('#', '') || 'dashboard';

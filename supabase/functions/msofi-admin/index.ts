@@ -140,7 +140,42 @@ async function countRows(table: string, column: string, predicate: (value: unkno
   return (data || []).filter((row: Record<string, unknown>) => predicate(row[column])).length;
 }
 
-async function commandOverview(context: AdminContext) {
+async function activitySeries(days: number) {
+  const client = serviceClient();
+  const safeDays = Math.min(90, Math.max(7, days));
+  const start = new Date(Date.now() - safeDays * 86_400_000).toISOString();
+  const bucketCount = safeDays <= 7 ? 7 : safeDays <= 30 ? 10 : 15;
+  const bucketMs = safeDays * 86_400_000 / bucketCount;
+  const tables = [
+    { key: "users", table: "profiles", column: "created_at" },
+    { key: "ai", table: "ai_chat_history", column: "created_at" },
+    { key: "library", table: "library_documents", column: "created_at" },
+    { key: "study", table: "msofi_study_sets", column: "created_at" },
+  ];
+  const series: Record<string, number[]> = {};
+  await Promise.all(tables.map(async ({ key, table, column }) => {
+    const { data, error } = await client.from(table).select(column).gte(column, start);
+    if (error) {
+      if (/relation .* does not exist|could not find the table/i.test(error.message)) {
+        series[key] = Array(bucketCount).fill(0);
+        return;
+      }
+      throw new Error(`Unable to load ${key} activity: ${error.message}`);
+    }
+    const values = Array(bucketCount).fill(0);
+    const startMs = Date.parse(start);
+    for (const row of data || []) {
+      const timestamp = Date.parse(String((row as Record<string, unknown>)[column] || ""));
+      if (!Number.isFinite(timestamp)) continue;
+      const bucket = Math.min(bucketCount - 1, Math.floor((timestamp - startMs) / bucketMs));
+      if (bucket >= 0) values[bucket] += 1;
+    }
+    series[key] = values;
+  }));
+  return series;
+}
+
+async function commandOverview(context: AdminContext, body: Record<string, unknown>) {
   requirePermission(context, "command_overview");
   const client = serviceClient();
   const now = new Date();
@@ -160,6 +195,7 @@ async function commandOverview(context: AdminContext) {
     studySets,
     quizAttempts,
     auditEntries,
+    activity,
   ] = await Promise.all([
     countTable("profiles"),
     countRows("profiles", "last_seen", (value) => typeof value === "string" && value >= thirtyDaysAgo),
@@ -174,6 +210,7 @@ async function commandOverview(context: AdminContext) {
     countTable("msofi_study_sets"),
     countTable("msofi_quiz_attempts"),
     countTable("msofi_admin_audit"),
+    activitySeries(Number(body.range) || 30),
   ]);
   const { data: recentAudit, error: auditError } = await client
     .from("msofi_admin_audit")
@@ -203,6 +240,7 @@ async function commandOverview(context: AdminContext) {
       auditEntries,
     },
     recent_audit: recentAudit || [],
+    activity,
     updated_at: now.toISOString(),
   };
 }
@@ -345,7 +383,7 @@ serve(async (req) => {
     const body = await req.json() as Record<string, unknown>;
     const action = safeText(body.action, "command_overview");
     let result: unknown;
-    if (action === "command_overview") result = await commandOverview(context);
+    if (action === "command_overview") result = await commandOverview(context, body);
     else if (action === "users_list") result = await listUsers(context, body);
     else if (action === "user_update") result = await updateUser(context, body, requestId);
     else if (action === "user_create") result = await createUser(context, body, requestId);
